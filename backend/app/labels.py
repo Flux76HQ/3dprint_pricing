@@ -14,6 +14,11 @@ Two things are chosen, and both are a list that grows by one entry (never by a c
   off, so a layout only has to draw what it is given and to cope with a part that is missing. A new field is one entry in `FIELDS`, one line in
   `label_data` and a text (`label.field_<id>`).
 
+Besides its own label an order can hold **the carrier's label**: the PDF PostNL sends for a parcel (through Marktplaats, for instance), uploaded on the order (dropped,
+pasted or picked) and kept with it (`order_carrier_labels`). It is printed on the same sheets, in the place the person picks: `render_carrier` puts its page into
+that place, as large as fits and centred, so the sheet, the places and the way a half-used sheet moves on are the ones above; the template's layout and fields
+are not used, the carrier's label says what it says. It is never drawn again from the order, only placed.
+
 A **label template** is a name for one such choice: `{id, name, format, layout, fields}`. The templates are kept in the business's shared preferences
 (`preferences.SHARED`, so the backup, restoring one and the factory reset carry them without a table of their own), validated here
 (`validated_templates`, used by `api.validated_preferences`) and chosen on an order. The label says what the order says now: it is never kept.
@@ -21,11 +26,15 @@ A **label template** is a name for one such choice: `{id, name, format, layout, 
 The names of sheets, places and layouts are texts of the server (`label.format_<id>`, `label.slot_<id>_<n>`, `label.layout_<id>`), looked up
 in the language of the request by `options`; `tests/test_labels.py` fails for an entry that has none.
 """
+import os
+import re
 import uuid
 from dataclasses import dataclass
 from io import BytesIO
 
 from flask import Blueprint, jsonify
+from pypdf import PdfReader, PdfWriter, Transformation
+from pypdf.generic import NameObject
 from reportlab.lib import colors
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader, simpleSplit
@@ -267,6 +276,85 @@ def render(order: dict, business: dict, logo: "dict | None", template: dict, slo
     canvas.showPage()
     canvas.save()
     return buffer.getvalue()
+
+
+# --- the carrier's own label ---------------------------------------------------------------------------------------
+
+MAX_CARRIER_BYTES = 2 * 1024 * 1024
+CARRIER_MARGIN = 4 * mm        # kept clear round the carrier's label inside its place: sticker paper is cut there and a printer cannot reach the edge of a sheet
+DROPPED = ("/Annots", "/AA", "/Metadata", "/PieceInfo", "/Thumb")        # what a page can carry that a label does not need: links, actions, scripts, metadata
+
+
+def carrier_filename(name) -> str:
+    """What the upload was called, only to show it: no folder, no control characters, at most 200 characters."""
+    cleaned = re.sub(r"[\\/\x00-\x1f]", "_", os.path.basename(str(name or "").replace("\\", "/")))[:200]
+    return cleaned or "label.pdf"
+
+
+def carrier_clean(content: bytes) -> bytes:
+    """A carrier's label as it is kept: a new one-page PDF made from the page of an upload. The upload is untrusted (like a print file or an invoice template):
+    it is read by pypdf only, capped in size, and it must be exactly one page, because a PDF of two would silently lose a label (a parcel of two collo has
+    two). Only the page is kept: no outline, no action to run when it opens, no annotation, no metadata, and the page is turned upright (`/Rotate` 0), so
+    what is stored is always something `render_carrier` can place. Raises `ApiError` for anything else; used by the order's upload and by restoring a backup,
+    so both accept exactly the same things."""
+    if len(content) > MAX_CARRIER_BYTES:
+        raise ApiError(400, "label.err_carrier_big", max=MAX_CARRIER_BYTES // (1024 * 1024))
+    if not content.startswith(b"%PDF"):
+        raise ApiError(400, "label.err_carrier_pdf")
+    try:
+        reader = PdfReader(BytesIO(content))
+        if reader.is_encrypted:
+            raise ApiError(400, "label.err_carrier_encrypted")
+        if len(reader.pages) != 1:
+            raise ApiError(400, "label.err_carrier_pages", n=len(reader.pages))
+        source = reader.pages[0]
+        for key in DROPPED:                                                 # taken off before the page is copied, or the copy would take the objects they point at along
+            if key in source:
+                del source[NameObject(key)]
+        writer = PdfWriter()
+        page = writer.add_page(source)
+        if page.rotation % 360:                                             # only a page that is turned: the transfer wraps the content again every time it is done,
+            page.transfer_rotation_to_content()                             # and what is kept must come out the same when it is cleaned again (restoring a backup does)
+        if not (float(page.mediabox.width) > 0 and float(page.mediabox.height) > 0):
+            raise ApiError(400, "label.err_carrier_pdf")
+        out = BytesIO()
+        writer.write(out)
+    except ApiError:
+        raise
+    except Exception:                                                       # a damaged file can fail in many ways: all of them are "not a usable PDF"
+        raise ApiError(400, "label.err_carrier_pdf") from None
+    return out.getvalue()
+
+
+def render_carrier(order: dict, business: dict, content: bytes, template: dict, slot: int) -> bytes:
+    """One page the size of the template's sheet with the carrier's label (as `carrier_clean` keeps it) in place number `slot`, as large as fits in the place
+    with `CARRIER_MARGIN` round it, never stretched, and centred; the rest of the sheet stays empty. Only the template's sheet counts: its layout and fields
+    belong to the label that is drawn from the order. Any sheet works, whatever the size of its labels, because the label is fitted to the `Box` it is given."""
+    sheet = FORMATS.get(template["format"])
+    if sheet is None:                                                       # a sheet that a later release no longer has
+        raise ApiError(404, "label.err_no_template")
+    if not 1 <= slot <= len(sheet.slots):
+        raise ApiError(400, "label.err_slot", max=len(sheet.slots))
+    box = _box(sheet, slot)
+    try:
+        page = PdfReader(BytesIO(content)).pages[0]
+        left, bottom = float(page.mediabox.left), float(page.mediabox.bottom)
+        width, height = float(page.mediabox.width), float(page.mediabox.height)
+        margin = min(CARRIER_MARGIN, min(box.width, box.height) / 10)
+        scale = min((box.width - 2 * margin) / width, (box.height - 2 * margin) / height)
+        writer = PdfWriter()
+        sheet_page = writer.add_blank_page(width=sheet.page_mm[0] * mm, height=sheet.page_mm[1] * mm)
+        sheet_page.merge_transformed_page(page, Transformation().translate(-left, -bottom).scale(scale, scale).translate(
+            box.x + (box.width - width * scale) / 2, box.y + (box.height - height * scale) / 2))
+        lang = invoice_docs.invoice_language(business)
+        writer.add_metadata({"/Title": translate(lang, "label.title", n=order["number"]), "/Author": _one_line(business.get("name"))})
+        out = BytesIO()
+        writer.write(out)
+    except ApiError:
+        raise
+    except Exception:                                                       # what is kept was checked when it was kept: a row that cannot be read is damaged
+        raise ApiError(422, "label.err_carrier_pdf") from None
+    return out.getvalue()
 
 
 # --- the templates -------------------------------------------------------------------------------------------------
