@@ -133,8 +133,34 @@ def test_lines_with_the_same_rate_are_added_up_before_the_vat_is_taken_out(owner
 def test_the_totals_endpoint_gives_what_saving_will_store(owner):
     lines = [line("A", 3, "4.99", "21"), line("B", 1, "20.00", "9")]
     shown = post(owner, "/api/orders/totals", {"lines": lines}).get_json()
-    assert {k: v for k, v in shown.items() if k != "priced_lines"} == new_order(owner, lines)["totals"]
+    assert {k: v for k, v in shown.items() if k not in ("priced_lines", "costs")} == new_order(owner, lines)["totals"]
     assert post(owner, "/api/orders/totals", {"lines": [line(quantity=0)]}).status_code == 400
+
+
+def test_the_totals_say_what_the_order_cost_and_what_is_left_of_it(owner):
+    """The cost overview next to the totals of an order: the cost of the models, the accessories and the packaging, the revenue (excl. VAT) and the margin."""
+    lines = [line("Vaas", 2, "0", "21", cost_price="5.00", margin_pct="100"),                       # 2 x 12.10 incl. VAT = 20.00 net, costs 10.00
+             line("USB-kabel", 1, "0", "21", cost_price="1.40", margin_pct="0", optional=True),
+             line("Verzenddoos", 1, "0", "21", cost_price="1.00", margin_pct="0", packaging=True),
+             line("Verzending", 1, "6.05", "21")]                                                    # an own line: no cost price, so it is counted and not guessed
+    shown = post(owner, "/api/orders/totals", {"lines": lines}).get_json()
+    costs = shown["costs"]
+    assert (costs["models"], costs["accessories"], costs["packaging"], costs["cost"]) == ("10.00", "1.40", "1.00", "12.40")
+    assert costs["unknown_cost_lines"] == 1
+    assert costs["revenue"] == shown["total_excl"] == "26.40"                                       # what the customer pays without VAT: the packaging is not charged
+    assert costs["margin"] == "14.00" and costs["margin_pct"] == "53.0"                             # so the box (1.00) lowers the margin
+    empty = post(owner, "/api/orders/totals", {"lines": []}).get_json()["costs"]
+    assert (empty["cost"], empty["revenue"], empty["margin"], empty["margin_pct"]) == ("0.00", "0.00", "0.00", None)
+
+
+def test_the_cost_in_the_order_is_the_cost_in_the_sales_overview(owner):
+    lines = [line("Vaas", 3, "0", "21", cost_price="2.74", margin_pct="80"), line("Doos", 2, "0", "21", cost_price="0.68", margin_pct="0", packaging=True),
+             line("Lader", 1, "0", "21", cost_price="4.95", margin_pct="0", optional=True)]
+    shown = post(owner, "/api/orders/totals", {"lines": lines}).get_json()["costs"]
+    new_order(owner, lines, status="verstuurd", order_date=date.today().isoformat())
+    overview = owner.get("/api/reports/sales").get_json()["totals"]
+    assert (overview["revenue"], overview["cost"], overview["margin"]) == (shown["revenue"], shown["cost"], shown["margin"])
+    assert overview["margin_pct"] == shown["margin_pct"]
 
 
 # --- validation -----------------------------------------------------------------------------------------------
@@ -1097,18 +1123,21 @@ def packaged(owner, **extra):
                              line("Tape", 3, "0.50", "21", packaging=True), line("USB-kabel", 1, "4.00", "21", optional=True)], **extra)
 
 
-def test_packaging_is_in_the_total_but_never_on_the_invoice(owner):
+def test_packaging_is_a_cost_that_is_not_charged_and_never_on_the_invoice(owner):
     order = packaged(owner)
     assert [l["packaging"] for l in order["lines"]] == [True, False, True, False]
     totals = order["totals"]
-    assert totals["total"] == "30.91"                                                       # 1.21 + 24.20 + 1.50 + 4.00: the packaging is charged
+    assert totals["total"] == "28.20"                                                       # 24.20 + 4.00: the packaging (1.21 and 1.50) is not charged
+    assert [totals["line_totals"][i] for i in range(4)] == ["0.00", "24.20", "0.00", "4.00"]
+    assert (totals["line_net"][0], totals["line_vat"][0], totals["line_net"][2], totals["line_vat"][2]) == ("0.00",) * 4          # no net amount and no VAT either
     text = pdf_text(post(owner, f"/api/orders/{order['id']}/invoice").data)
     assert "Vaas" in text and "USB-kabel" in text
     assert "Verzenddoos" not in text and "Tape" not in text
     assert "€ 24,20" in text and "€ 4,00" in text                                           # each amount stays with its own line although the box came first
     assert "€ 1,21" not in text and "€ 1,50" not in text
-    for amount in (totals["total"], totals["total_excl"], totals["total_vat"]):             # the totals and the VAT have the packaging in them
+    for amount in (totals["total"], totals["total_excl"], totals["total_vat"]):             # the totals and the VAT are those of what is on the invoice
         assert "€ " + amount.replace(".", ",") in text, amount
+    assert owner.get("/api/orders").get_json()[0]["total"] == "28.20"                       # and so is the total in the list
 
 
 def test_the_lines_of_a_word_template_are_the_ones_on_the_invoice_and_are_numbered_without_gaps(owner):
@@ -1132,6 +1161,31 @@ def test_a_line_is_not_packaging_unless_it_says_so_and_it_says_so_with_a_boolean
     for bad in ("ja", 1, None, "true"):
         res = owner.post("/api/orders", json={"customer_id": customer(owner)["id"], "lines": [line(packaging=bad)]}, headers=H)
         assert res.status_code == 400, bad
+
+
+def test_an_old_line_can_be_marked_as_packaging_and_then_it_is_a_cost_that_leaves_the_invoice(owner):
+    """Packaging that stood on an order before the marking existed is an ordinary line (never guessed from its name). Marking it afterwards, on the
+    order itself, takes it off the invoice that is made again and stops charging it; the line keeps its cost price, so the cost stays in the order."""
+    business(owner)
+    order = new_order(owner, [line("Vaas", 2, "12.10", "21"), line("Verzenddoos M", 1, "0", "21", cost_price="1.00", margin_pct="25")],
+                      status="verstuurd", order_date=date.today().isoformat())
+    first = post(owner, f"/api/orders/{order['id']}/invoice")
+    assert "Verzenddoos M" in pdf_text(first.data)                                          # an ordinary line: it is on the invoice
+    assert order["totals"]["total"] == "25.71"                                              # 24.20 + the box at 1.25 + VAT
+    number = owner.get(f"/api/orders/{order['id']}").get_json()["invoice_number"]
+    before = owner.get("/api/reports/sales").get_json()["totals"]
+    body = {**order, "lines": [{**l, "packaging": l["description"] == "Verzenddoos M"} for l in order["lines"]]}
+    saved = owner.put(f"/api/orders/{order['id']}", json=body, headers=H).get_json()
+    assert [l["packaging"] for l in saved["lines"]] == [False, True]
+    assert saved["totals"]["total"] == "24.20"                                              # the box is not charged any more
+    assert [(l["unit_price"], l["cost_price"], l["margin_pct"]) for l in saved["lines"]] == [(l["unit_price"], l["cost_price"], l["margin_pct"]) for l in order["lines"]]
+    again = post(owner, f"/api/orders/{order['id']}/invoice")
+    text = pdf_text(again.data)
+    assert "Vaas" in text and "Verzenddoos" not in text and "€ 24,20" in text
+    assert number and owner.get(f"/api/orders/{order['id']}").get_json()["invoice_number"] == number     # the same invoice, made again
+    after = owner.get("/api/reports/sales").get_json()["totals"]
+    assert after["cost"] == before["cost"] == "1.00"                                        # the box still costs what it cost
+    assert Decimal(before["revenue"]) - Decimal(after["revenue"]) == Decimal("1.25")        # and what it brought in is gone
 
 
 def test_a_copy_of_an_order_keeps_what_is_packaging(owner):

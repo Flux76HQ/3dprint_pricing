@@ -5,7 +5,7 @@ rounded to cents before orders are added, so the rows on the screen add up to th
 
 * **Revenue** is what the customer pays *excluding VAT* (the net part of every line, `orders.compute_totals`): VAT is the state's.
 * **Cost** is what the lines cost to make: the line's cost price (excl. VAT, copied from its calculation: filament, parts, packaging,
-  machine time and energy) times the quantity. A line without a cost price (a free line such as a delivery fee) costs nothing here and
+  machine time and energy) times the quantity. `orders.cost_figures` says it, and the order editor shows the same figures under its totals. A line without a cost price (a free line such as a delivery fee) costs nothing here and
   is counted in `unknown_cost_lines`, so the screen can say that the margin is a little too good where such a line sits.
 * **Margin** is revenue minus cost, and `margin_pct` is that margin as a share of the revenue.
 * An order counts on its **order date**, and only once it is sent or done (`COUNTED`); `include_open` adds the orders that are not.
@@ -18,14 +18,13 @@ from flask import Blueprint, jsonify, request
 
 from .db import id_list
 from .http import ApiError, login_required, pool
-from .orders import compute_totals
+from .orders import cost_figures
 
 bp = Blueprint("reports", __name__, url_prefix="/api/reports")
 
 PERIODS = ("week", "month", "year")
 COUNTED = ("verstuurd", "afgehandeld")                # an order that is sent or done has earned its money
 NOT_YET = ("nieuw", "in_behandeling", "verwerkt")                        # counted only when asked for; a `geannuleerd` order is in neither list: it never earns anything
-CENT = Decimal("0.01")
 MAX_OFFSET = 600                                       # how far back (or on) the period may be moved
 
 
@@ -33,10 +32,6 @@ MAX_OFFSET = 600                                       # how far back (or on) th
 @login_required
 def _guard():
     """Every route here needs a session."""
-
-
-def _money(value: Decimal) -> Decimal:
-    return value.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
 def window(period: str, offset: int, today: date) -> tuple:
@@ -60,18 +55,16 @@ def _order_figures(conn, start: date, end: date, statuses: tuple) -> list:
         (start, end, id_list(statuses))).fetchall()
     lines: dict = {o["id"]: [] for o in orders}
     if orders:
-        for row in conn.execute("SELECT order_id, quantity, unit_price, vat_pct, cost_price FROM order_lines "
+        for row in conn.execute("SELECT order_id, quantity, unit_price, vat_pct, cost_price, optional, packaging FROM order_lines "
                                 "WHERE order_id IN (SELECT value FROM json_each(%s)) ORDER BY order_id, position",
                                 (id_list([o["id"] for o in orders]),)).fetchall():
             lines[row["order_id"]].append(row)
     out = []
     for order in orders:
-        mine = lines[order["id"]]
-        revenue = Decimal(compute_totals(mine)["total_excl"])
-        cost = _money(sum((Decimal(l["cost_price"]) * l["quantity"] for l in mine if l["cost_price"] is not None), Decimal(0)))
+        figures = cost_figures(lines[order["id"]])                 # the same sum the order editor shows under the totals (`orders.cost_figures`)
         out.append({"id": str(order["id"]), "number": order["number"], "status": order["status"], "order_date": order["order_date"],
-                    "customer_name": order["customer_name"], "subject": order["subject"], "revenue": revenue, "cost": cost,
-                    "margin": revenue - cost, "unknown_cost_lines": sum(1 for l in mine if l["cost_price"] is None)})
+                    "customer_name": order["customer_name"], "subject": order["subject"], "revenue": figures["revenue"], "cost": figures["cost"],
+                    "margin": figures["margin"], "unknown_cost_lines": figures["unknown_cost_lines"]})
     return out
 
 

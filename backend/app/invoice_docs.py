@@ -189,7 +189,7 @@ def build_mapping(order: dict, totals: dict, business: dict, lang: str) -> dict:
 
 def invoiced(lines: list) -> list:
     """[(index, line)] of the lines that are on the invoice, each with its place in `lines`, which is what `totals` is indexed by. Packaging material
-    is never on it: its price (and its VAT) is in the totals, but the line is not listed, here nor in what another application is shown."""
+    is never on it: it is a cost of the order, not charged (`orders.compute_totals` gives it no amount), here nor in what another application is shown."""
     return [(i, line) for i, line in enumerate(lines) if not line.get("packaging")]
 
 

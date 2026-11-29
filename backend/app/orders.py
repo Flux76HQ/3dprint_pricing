@@ -55,17 +55,20 @@ def _split_net(grosses: list, rate: Decimal) -> list:
 
 def compute_totals(lines: list) -> dict:
     """The line totals and, per VAT rate, what is net, what is VAT and what is gross; also the net and VAT part of every line.
-    Amounts are strings with two decimals."""
+    Amounts are strings with two decimals. A packaging line is a cost of the order and is not charged: it has no amount, no VAT and no
+    place in the totals, so the lines of the invoice add up to what the customer pays (its cost is in `cost_figures`)."""
     gross_by_rate: dict[Decimal, list] = {}
     line_totals, rates = [], []
     for index, line in enumerate(lines):
-        total = _money(Decimal(line["quantity"]) * Decimal(line["unit_price"]))
+        charged = not line.get("packaging")
+        total = _money(Decimal(line["quantity"]) * Decimal(line["unit_price"])) if charged else _money(Decimal(0))
         line_totals.append(total)
         rate = Decimal(line["vat_pct"]).quantize(CENT)
         rates.append(rate)
-        gross_by_rate.setdefault(rate, []).append(index)
+        if charged:
+            gross_by_rate.setdefault(rate, []).append(index)
     vat_rows, net_sum, vat_sum, gross_sum = [], Decimal(0), Decimal(0), Decimal(0)
-    line_net = [Decimal(0)] * len(lines)
+    line_net = [_money(Decimal(0))] * len(lines)
     for rate in sorted(gross_by_rate):
         indexes = gross_by_rate[rate]
         grosses = [line_totals[i] for i in indexes]
@@ -78,6 +81,28 @@ def compute_totals(lines: list) -> dict:
     return {"line_totals": [str(t) for t in line_totals], "line_net": [str(n) for n in line_net],
             "line_vat": [str(t - n) for t, n in zip(line_totals, line_net)], "vat": vat_rows,
             "total_excl": str(_money(net_sum)), "total_vat": str(_money(vat_sum)), "total": str(_money(gross_sum))}
+
+
+def cost_figures(lines: list) -> dict:
+    """What an order cost to make and what is left of what the customer pays, as Decimals. The cost is each line's cost price (excl. VAT, as the
+    calculation had it when the line was made) times its quantity, split into the models, the accessories (optional lines) and the packaging; the
+    revenue is the net part of the lines (`compute_totals`, so it is what the customer pays without VAT) and the margin is the difference. This is the one
+    place that says it: the order editor (`POST /totals`) and the sales overview (`reports`) both read it, so what the order shows is what the overview adds
+    up. A line without a cost price (an own line such as a delivery fee) costs nothing here and is counted in `unknown_cost_lines`, never guessed."""
+    groups = {"models": Decimal(0), "accessories": Decimal(0), "packaging": Decimal(0)}
+    unknown = 0
+    for line in lines:
+        if line["cost_price"] is None:
+            unknown += 1
+            continue
+        kind = "packaging" if line["packaging"] else "accessories" if line["optional"] else "models"
+        groups[kind] += Decimal(line["cost_price"]) * line["quantity"]
+    cost = _money(sum(groups.values(), Decimal(0)))
+    revenue = Decimal(compute_totals(lines)["total_excl"])
+    margin = revenue - cost
+    return {**{kind: _money(value) for kind, value in groups.items()}, "cost": cost, "revenue": revenue, "margin": margin,
+            "margin_pct": (margin / revenue * 100).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP) if revenue > 0 else None,
+            "unknown_cost_lines": unknown}
 
 
 # --- validation (also used by restoring a backup) -----------------------------------------------------------------
@@ -137,7 +162,7 @@ def _line(raw, n: int, rounding: str = "none") -> dict:
     else:
         unit_price = _money(number("f.unit_price")(raw.get("unit_price")))
     optional = boolean("f.optional")(raw["optional"]) if "optional" in raw else False
-    packaging = boolean("f.packaging")(raw["packaging"]) if "packaging" in raw else False          # packaging material: in the total, never on the invoice
+    packaging = boolean("f.packaging")(raw["packaging"]) if "packaging" in raw else False          # packaging material: a cost of the order, not charged and never on the invoice
     return {"project_id": project_id, "project_number": None, "optional": optional, "packaging": packaging, "description": text("f.description", max_len=200)(raw.get("description")),
             "quantity": int(quantity), "unit_price": unit_price, "vat_pct": vat_pct, "cost_price": cost_price, "margin_pct": margin_pct,
             "margin_pct_effective": effective, "base_price": base_price, "price_rounding": line_rounding}
@@ -284,7 +309,7 @@ def list_orders():
            + " ORDER BY order_date DESC, number DESC")
     with pool().read() as conn:
         orders = conn.execute(sql, params).fetchall()
-        lines = _lines_of(conn, [o["id"] for o in orders], "order_id, quantity, unit_price, vat_pct")
+        lines = _lines_of(conn, [o["id"] for o in orders], "order_id, quantity, unit_price, vat_pct, packaging")
         short = reservations.shortages(conn)          # over all open orders, whatever the filter: they hold filament that the listed ones need
     out = []
     for order in orders:
@@ -304,7 +329,9 @@ def totals():
         raise ApiError(400, "err.order_lines", max=MAX_LINES)
     rounding = _rounding(body.get("price_rounding"))
     lines = [_line(line, n, rounding) for n, line in enumerate(raw, 1)]
-    return jsonify({**compute_totals(lines), "priced_lines": [{"unit_price": str(l["unit_price"]), "margin_pct_effective": l["margin_pct_effective"]} for l in lines]})
+    costs = {key: value if key == "unknown_cost_lines" or value is None else str(value) for key, value in cost_figures(lines).items()}
+    return jsonify({**compute_totals(lines), "priced_lines": [{"unit_price": str(l["unit_price"]), "margin_pct_effective": l["margin_pct_effective"]} for l in lines],
+                    "costs": costs})
 
 
 @bp.post("/model-basis")

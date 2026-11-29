@@ -541,6 +541,9 @@ select.status { width: auto; min-height: 44px; }
   /* a line made from a calculation has one field more (the margin): the description gets a row of its own */
   .line.order.calc { grid-template-columns: 4.5rem 5.5rem minmax(6rem, 1fr) 5rem 6rem auto; }
   .line.order.calc > :first-child { grid-column: 1 / -1; }
+  /* packaging is a cost, not charged: only the description, the quantity and the cost price */
+  .line.order.packaging { grid-template-columns: minmax(0, 1fr) 4.5rem 10.5rem auto; }
+  .line.order.packaging > :first-child { grid-column: auto; }
 }
 .input-row { display: flex; gap: 8px; align-items: center; }
 .input-row input { flex: 1; min-width: 0; }

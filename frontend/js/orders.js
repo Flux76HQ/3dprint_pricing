@@ -197,6 +197,9 @@ function buildEditor(order, navigate, ctx) {
   let dirty = false;
   let timer = null;
   const totals = h('dl', { class: 'totals' });
+  const costs = h('dl', { class: 'totals' });
+  const costsBox = h('div', { class: 'stack', hidden: true }, h('h3', {}, t('orders.costs_title')), costs);
+  const costsNote = h('p', { class: 'hint private', hidden: true });
   const calcError = h('p', { class: 'error', role: 'alert', hidden: true });
   const linesBox = h('div', { class: 'lines' });
   const invoiceBox = h('div', { class: 'stack' });
@@ -283,6 +286,7 @@ function buildEditor(order, navigate, ctx) {
     totals.replaceChildren(
       ...(vatRows.length ? [...row(t('orders.total_excl'), result.total_excl), ...vatRows.flatMap((r) => row(t('orders.vat_row', { pct: r.pct }), r.vat))] : []),
       ...row(vatRows.length ? t('orders.total_incl') : t('orders.total'), result.total, 'grand'));
+    renderCosts();
     lineTotals.forEach((el, i) => { if (el && result.line_totals[i] != null) el.textContent = eur(result.line_totals[i]); });
     lineUnits.forEach((el, i) => { if (el && result.priced_lines[i]) el.textContent = eur(result.priced_lines[i].unit_price); });
     marginHints.forEach((el, i) => {                                 // rounding can lift the margin above the one typed
@@ -290,6 +294,24 @@ function buildEditor(order, navigate, ctx) {
       const lifted = el && effective != null && Number(effective) > parseNum(state.lines[i].margin_pct) + 0.004;
       if (el) { el.textContent = lifted ? t('orders.margin_lifted', { to: fmtPct(effective) }) : ''; el.hidden = !lifted; }
     });
+  }
+
+  // What the order cost and what is left of it, like the summary of a model but for everything on the order: the cost of the models, the accessories and the packaging,
+  // the revenue and the margin. The server says it (`orders.cost_figures`, the same sum as the sales overview); the cost rows are `private`, so "hide costs" blurs them.
+  function renderCosts() {
+    const c = result.costs;
+    costsBox.hidden = !c || !state.lines.length;
+    if (costsBox.hidden) return;
+    const row = (label, value, cls = '', priv = true) => [h('dt', { class: `${cls}${priv ? ' private' : ''}`.trim() }, label), h('dd', { class: `${cls}${priv ? ' private' : ''}`.trim() }, eur(value))];
+    costs.replaceChildren(
+      ...(Number(c.models) > 0 ? row(t('orders.cost_models'), c.models) : []),
+      ...(Number(c.accessories) > 0 ? row(t('orders.cost_accessories'), c.accessories) : []),
+      ...(Number(c.packaging) > 0 ? row(t('orders.cost_packaging'), c.packaging) : []),
+      ...row(t('calc.total_cost'), c.cost, 'sub'),
+      ...row(t('sales.revenue'), c.revenue, '', false),
+      ...row(t('orders.cost_margin', { pct: c.margin_pct == null ? '—' : fmtPct(c.margin_pct) }), c.margin, 'sub'));
+    costsNote.hidden = !c.unknown_cost_lines;
+    costsNote.textContent = c.unknown_cost_lines ? t('sales.unknown_cost', { n: c.unknown_cost_lines }) : '';
   }
 
   // --- lines -------------------------------------------------------------------------
@@ -306,17 +328,30 @@ function buildEditor(order, navigate, ctx) {
         ? (l.project_id ? h('a', { class: 'badge', href: `#/berekeningen/${l.project_id}`, title: t('orders.open_calc') }, `#${l.project_number}`)
           : h('span', { class: 'badge muted', title: t('orders.calc_gone') }, `#${l.project_number}`))
         : null;
+      const packaging = !!l.packaging;                                  // a cost of the order: not charged, so no price, margin, VAT or total, only what it costs
       const total = h('output', { class: 'cost' }, '—');
-      lineTotals[i] = total;
-      const calculated = l.cost_price != null;
+      if (!packaging) lineTotals[i] = total;
+      const calculated = l.cost_price != null && !packaging;
       const unit = h('output', { class: 'cost' }, '—');
       const hint = h('p', { class: 'hint private', role: 'status', hidden: true });
       const fromModel = l.base_price != null;                           // starts from the model's selling price; its margin is an extra on top
       const modelPrice = fromModel ? h('p', { class: 'hint' }, t('orders.model_price', { price: eur(l.base_price) })) : null;
       if (calculated) { lineUnits[i] = unit; marginHints[i] = hint; }
-      const optional = l.packaging ? h('p', { class: 'hint' }, t('orders.packaging_line'))                       // packaging is never on the invoice, so it is not optional either
-        : h('label', { class: 'check' },
-          h('input', { type: 'checkbox', checked: !!l.optional, onchange: (e) => { l.optional = e.target.checked; touch(); } }), t('orders.optional'));
+      // A loose line (no calculation behind it: an own line, an accessory or packaging from the lists) can be marked as packaging, also one that was made before the
+      // marking existed. Packaging is a cost of the order: it is not charged and not on the invoice, it only counts in the cost price and the margin, so it keeps (or is
+      // given) a cost price. It is never optional, so ticking it clears that.
+      const optionalBox = packaging ? null : h('label', { class: 'check' },
+        h('input', { type: 'checkbox', checked: !!l.optional, onchange: (e) => { l.optional = e.target.checked; touch(); } }), t('orders.optional'));
+      const packagingHint = packaging ? h('p', { class: 'hint' }, t('orders.packaging_line')) : null;
+      const packagingBox = l.project_id ? null : h('label', { class: 'check' },
+        h('input', { type: 'checkbox', checked: packaging, 'data-line-pack': String(i), onchange: (e) => {
+          l.packaging = e.target.checked;
+          if (l.packaging) l.optional = false;
+          touch();
+          drawLines();
+          linesBox.querySelector(`[data-line-pack="${i}"]`)?.focus();           // the lines are drawn again: the box the person is on stays under the keyboard
+        } }), t('orders.mark_packaging'));
+      const optional = h('div', { class: 'stack' }, optionalBox, packagingBox, packagingHint);
       // the model's own line shows the cover of the calculation (a picture exists only where the product images are on); an accessory or a loose line has none
       // tapping it shows the picture large in a pop-up (the same one the product pictures open in); it is a button, so a keyboard and a screen reader reach it
       const picture = ctx.aiImages && l.project_id && !l.optional && l.cover_image_id
@@ -328,6 +363,14 @@ function buildEditor(order, navigate, ctx) {
         ? h('button', { class: 'btn small icon-only sync-line', type: 'button', title: t('orders.sync'), 'aria-label': t('orders.sync_line', { name: l.description || `#${l.project_number}` }),
           onclick: (e) => syncLine(l, e.currentTarget) }, icon('sync'))
         : null;
+      if (packaging) {
+        const cost = numberInput(l.cost_price == null ? '' : l.cost_price, (v) => { l.cost_price = String(v).trim() === '' ? null : v; touch(); }, { class: 'private', inputmode: 'decimal' });
+        return h('div', { class: 'line order packaging' },
+          h('div', { class: 'field' }, h('label', { for: inputId }, t('orders.description')), input, optional),
+          field(t('orders.quantity'), numberInput(l.quantity, (v) => { l.quantity = v; touch(); }, { inputmode: 'numeric' })),
+          field(t('orders.cost_each'), cost),
+          removeBtn(t('orders.remove_line'), () => { state.lines.splice(i, 1); touch(); drawLines(); }));
+      }
       return h('div', { class: `line order${calculated ? ' calc' : ''}` },
         h('div', { class: 'field' }, h('label', { for: inputId }, t('orders.description'), ' ', badge),
           picture || sync ? h('div', { class: 'input-row' }, picture, input, sync) : input, optional),
@@ -722,7 +765,7 @@ function buildEditor(order, navigate, ctx) {
         filamentCard,
         h('div', { class: 'glass card' }, field(t('orders.notes'), h('textarea', { rows: 3, maxlength: 2000, oninput: (e) => bind('notes')(e.target.value) }, state.notes || ''), t('orders.notes_hint')))),
       h('aside', { class: 'glass card summary', 'aria-label': t('orders.total') },
-        h('h2', {}, t('orders.total')), totals, calcError,
+        h('h2', {}, t('orders.total')), totals, calcError, costsBox, costsNote,
         h('div', { class: 'stack' },
           h('h3', {}, t('orders.status')), statusBox,
           h('h3', {}, t('orders.invoice')), invoiceBox,

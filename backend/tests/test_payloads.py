@@ -110,7 +110,7 @@ def test_the_list_of_orders_reads_only_what_a_row_shows(owner, monkeypatch):
     read = [sql for sql in sent if "FROM orders" in sql or "FROM order_lines" in sql]
     # the orders, their lines, and (for the filament an open order is short of) the lines of the open orders that take filament
     assert len(read) == 3 and not any("SELECT *" in sql for sql in read), read
-    assert any(sql.startswith("SELECT order_id, quantity, unit_price, vat_pct FROM order_lines") for sql in read)
+    assert any(sql.startswith("SELECT order_id, quantity, unit_price, vat_pct, packaging FROM order_lines") for sql in read)
     assert any(sql.startswith("SELECT l.order_id, l.project_id, l.quantity FROM order_lines l JOIN orders o") for sql in read)
     whole = owner.get(f"/api/orders/{order['id']}").get_json()
     assert row["total"] == whole["totals"]["total"] == "35.10" and row["line_count"] == 2          # the same total as the order itself works out

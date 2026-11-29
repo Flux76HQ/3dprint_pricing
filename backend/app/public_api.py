@@ -88,8 +88,8 @@ def _paged(conn, table: str, where: list, params: list, size: int) -> list:
 
 
 def order_view(order: dict, lines: list, has_pdf: bool) -> dict:
-    """An order as another application sees it: what is on the invoice, never what it cost. The lines are the ones the invoice lists (packaging material is in
-    the totals, not in the lines, as on the invoice)."""
+    """An order as another application sees it: what is on the invoice, never what it cost. The lines are the ones the invoice lists (packaging material is a cost of
+    the order: not charged, not in the lines and not in the totals, as on the invoice)."""
     totals = compute_totals(lines)
     out = _serialise({k: order[k] for k in ("id", "number", "status", "order_date", "delivery_date", "subject", "created_at", "updated_at")})
     out["customer"] = _serialise({"id": order["customer_id"], "number": order["customer_number"], "name": order["customer_name"],
