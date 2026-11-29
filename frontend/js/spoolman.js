@@ -87,15 +87,44 @@ export function spoolmanCard(onSynced = () => {}, { configure = false } = {}) {
       draw();
     } }, icon('sync'), h('span', {}, t('spoolman.sync')));
     // The filaments of the library go to Spoolman: asked first, with the numbers, like the other syncs.
+    // What is left over after a run of it: more to do than one run does, a field Spoolman lacks for the Bambu Lab ID (`bambulab_id`, on the filament and on the spool),
+    // and the Bambu Lab filaments the library knows no ID for.
+    const pushRest = (run) => [run.left ? t('spoolman.push_left', run) : null,
+      run.no_field?.length ? t('spoolman.field_missing', { where: run.no_field.join(' / ') }) : null,
+      run.without ? t('spoolman.push_without', run) : null].filter(Boolean).join(' ');
     const push = async () => {
       try {
         const plan = await api('POST', '/api/spoolman/push-library?dry_run=1');
-        const left = plan.left ? ` ${t('spoolman.push_left', plan)}` : '';
-        if (!plan.created) { toast(t('spoolman.push_nothing') + left); return; }
-        if (!(await confirmDialog(t('spoolman.push_confirm', plan) + left, t('spoolman.push_do')))) return;
+        const ids = plan.completed || plan.spools;                    // existing filaments and spools that get their Bambu Lab ID
+        if (!plan.created && !ids) { toast([t('spoolman.push_nothing'), pushRest(plan)].filter(Boolean).join(' ')); return; }
+        const ask = [plan.created ? t('spoolman.push_confirm', plan) : null, ids ? t('spoolman.push_ids', plan) : null, pushRest(plan)].filter(Boolean).join(' ');
+        if (!(await confirmDialog(ask, plan.created ? t('spoolman.push_do') : t('spoolman.push_ids_do')))) return;
         const done = await api('POST', '/api/spoolman/push-library');
-        toast(t('spoolman.push_done', done) + (done.left ? ` ${t('spoolman.push_left', done)}` : ''));
+        toast([done.created ? t('spoolman.push_done', done) : null, done.completed || done.spools ? t('spoolman.push_ids_done', done) : null, pushRest(done)]
+          .filter(Boolean).join(' '));
       } catch (err) { toast(err.message, 'error'); }
+    };
+    // Filaments that are the same but have another name (Geel and Yellow) get one name, the English one: Spoolman's filaments, the rolls here and the library. Nothing is
+    // deleted in Spoolman. The list of what changes is shown first, as the dry run of the server made it, and what is confirmed is exactly what is done.
+    const mergeNames = async () => {
+      try {
+        const plan = await api('POST', '/api/spoolman/merge-names?dry_run=1');
+        const count = (run) => ({ spoolman: run.spoolman.renamed, rolls: run.rolls.renamed, library: run.library.renamed + run.library.merged, merged: run.library.merged });
+        const rest = [plan.spoolman.left ? t('spoolman.push_left', { left: plan.spoolman.left }) : null,
+          plan.library.skipped ? t('spoolman.merge_skipped', { n: plan.library.skipped }) : null].filter(Boolean).join(' ');
+        const n = plan.spoolman.renamed + plan.rolls.renamed + plan.rolls.ids + plan.library.renamed + plan.library.merged;
+        if (!n) { toast([t('spoolman.merge_nothing'), rest].filter(Boolean).join(' ')); return; }
+        const summary = [t('spoolman.merge_confirm', count(plan)), plan.rolls.ids ? t('spoolman.merge_ids', { n: plan.rolls.ids }) : null, rest].filter(Boolean).join(' ');
+        const where = { spoolman: t('spoolman.merge_in_spoolman'), rolls: t('spoolman.merge_in_rolls'), library: t('spoolman.merge_in_library') };      // not a computed key: `test_i18n` reads every one
+        const list = h('ul', { class: 'merge-list' }, plan.changes.map((c) => h('li', {},
+          `${where[c.where]}: ${c.of ? `${c.of} · ` : ''}${c.from} → ${c.to}${c.merged ? ` (${t('spoolman.merge_joined')})` : ''}`)),
+        plan.more ? h('li', { class: 'muted' }, t('spoolman.merge_more', { n: plan.more })) : null);
+        if (!(await confirmDialog(h('div', { class: 'stack' }, h('p', {}, summary), list), t('spoolman.merge_do')))) return;
+        const done = await api('POST', '/api/spoolman/merge-names');
+        toast([t('spoolman.merge_done', count(done)), rest].filter(Boolean).join(' '));
+        onSynced();
+      } catch (err) { toast(err.message, 'error'); }
+      draw();
     };
     // The rolls typed in here become spools in Spoolman and are linked to them: asked first, with the numbers.
     const pushRolls = async () => {
@@ -137,10 +166,12 @@ export function spoolmanCard(onSynced = () => {}, { configure = false } = {}) {
       status.can_sync ? h('div', { class: 'row' }, sync,
         h('button', { class: 'btn', type: 'button', onclick: push }, t('spoolman.push')),
         h('button', { class: 'btn', type: 'button', onclick: pushRolls }, t('spoolman.rolls')),
-        h('button', { class: 'btn', type: 'button', onclick: pushGroups }, t('spoolman.groups'))) : h('p', { class: 'hint' }, t('spoolman.admin_only')),
+        h('button', { class: 'btn', type: 'button', onclick: pushGroups }, t('spoolman.groups')),
+        h('button', { class: 'btn', type: 'button', onclick: mergeNames }, t('spoolman.merge'))) : h('p', { class: 'hint' }, t('spoolman.admin_only')),
       setup ? h('p', { class: 'hint' }, t('spoolman.push_hint')) : null,
       setup ? h('p', { class: 'hint' }, t('spoolman.rolls_hint')) : null,
       setup ? h('p', { class: 'hint' }, t('spoolman.groups_hint')) : null,
+      setup ? h('p', { class: 'hint' }, t('spoolman.merge_hint')) : null,
       address);
     card.hidden = false;
   }

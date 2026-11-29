@@ -180,10 +180,11 @@ RESOURCES = {
         "notify_low": boolean("f.notify_low"),
         "archived": boolean("f.archived"),
         "spoolmandb_id": text("f.spoolmandb_id", required=False, max_len=120),
+        "bambulab_id": text("f.bambulab_id", required=False, max_len=20),
     }, "brand, colour"),
 }
 OPTIONAL = {"notes", "archived", "unit", "is_default", "material", "colour", "colour_hex", "product_type", "power_kw", "barcode", "diameter_mm",
-            "print_temp_c", "bed_temp_c", "notify_low", "filament_id", "sku", "refill", "haspelsync_serial", "spoolmandb_id"}
+            "print_temp_c", "bed_temp_c", "notify_low", "filament_id", "sku", "refill", "haspelsync_serial", "spoolmandb_id", "bambulab_id"}
 
 
 def _serialise(row: dict) -> dict:
@@ -240,6 +241,16 @@ def _refuse_mirrored(conn, spool_id, values: "dict | None", *, spoolman_on: bool
         raise ApiError(409, "spoolman.managed")
     if row["bambu_id"] is not None and bambu_on and (values is None or any(k in values and values[k] != row[k] for k in bambu_cloud.OWNED)):
         raise ApiError(409, "bambu.managed")
+
+
+def _with_bambulab_id(conn, values: dict) -> dict:
+    """A Bambu Lab roll that has no Bambu Lab ID yet takes the one the library knows for that filament (`filament_library.id_for`), so a roll that is added by
+    hand, by scanning or in bulk has it without anybody typing it. A roll that has one, and a roll of another brand, is returned as it is."""
+    if values.get("bambulab_id") or str(values.get("brand") or "").strip().lower() != "bambu lab":
+        return values
+    from . import filament_library                          # imported here: that module imports this one
+    found = filament_library.id_for(filament_library._rows(conn), values)
+    return {**values, "bambulab_id": found} if found else values
 
 
 def _sources_in_use() -> tuple[bool, bool]:
@@ -299,6 +310,9 @@ def _register(path, table, fields, order):
                 cols, marks = ", ".join(values), ", ".join(["%s"] * len(values))
             if group:
                 values["group_id"] = filament_groups.ensure(conn, group)
+                cols, marks = ", ".join(values), ", ".join(["%s"] * len(values))
+            if table == "filament_spools":
+                values = _with_bambulab_id(conn, values)
                 cols, marks = ", ".join(values), ", ".join(["%s"] * len(values))
             row = conn.execute(f"INSERT INTO {table} ({cols}) VALUES ({marks}) RETURNING *",
                                tuple(values.values())).fetchone()
@@ -509,8 +523,10 @@ def _from_barcode(conn, barcode: str) -> "tuple[str, dict] | None":
     if row is None:
         return None
     values = {key: row[key] for key in FROM_BARCODE}
+    # A roll has its Bambu Lab ID. A library entry calls it `filament_id`, and `_with_bambulab_id` reads it from there: the entry is the one with this barcode.
+    values["bambulab_id"] = row["bambulab_id"] if source == "roll" else ""
     values.update(barcode=barcode, remaining_g=row["roll_weight_g"], notes="")
-    return source, values
+    return source, _with_bambulab_id(conn, values)
 
 
 @bp.get("/spools/from-barcode")

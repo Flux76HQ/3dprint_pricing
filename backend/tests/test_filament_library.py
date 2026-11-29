@@ -201,6 +201,17 @@ def test_an_invoice_puts_its_rolls_on_the_shelf_full_at_the_price_paid(owner):
     assert {e["colour"]: e["price"] for e in library(owner)}["Red"] == "21.84"                     # the library keeps the list price as its reference
 
 
+def test_a_roll_from_an_invoice_has_the_bambu_lab_id_of_its_line(owner):
+    apply(owner, preview(owner))
+    assert sorted((r["colour"], r["bambulab_id"]) for r in rolls(owner)) == [("Gray", "10103"), ("Plum", "11204"), ("Red", "10200"), ("Red", "10200")]
+
+
+def test_a_line_that_is_not_put_in_the_library_still_gives_its_rolls_the_id_of_the_line(owner):
+    apply(owner, preview(owner), library=[False, False, False], stock=[1, 1, 1])
+    assert library(owner) == []
+    assert sorted((r["colour"], r["bambulab_id"]) for r in rolls(owner)) == [("Gray", "10103"), ("Plum", "11204"), ("Red", "10200")]
+
+
 def test_a_line_puts_nothing_on_the_shelf_without_a_number_and_may_skip_the_library(owner):
     invoice = preview(owner)
     res = apply(owner, invoice, stock=[0, 2, 0], library=[True, False, True]).get_json()           # Gray: library only; Red: shelf only; Plum: library only

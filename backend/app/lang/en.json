@@ -248,6 +248,7 @@
  "f.address": "Address",
  "f.archived": "Archived",
  "f.auto_adopt": "Apply automatically",
+ "f.bambulab_id": "Bambu Lab ID",
  "f.barcode": "Barcode",
  "f.bed_temp": "Bed temperature",
  "f.bic": "BIC",
