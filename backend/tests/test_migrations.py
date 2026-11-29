@@ -107,7 +107,7 @@ def test_the_orders_table_is_rebuilt_without_losing_an_order_a_line_or_an_invoic
     raw.close()
 
     assert run_migrations(fresh_db) == ["0022_order_status_in_progress.sql", "0023_order_line_model_price.sql", "0024_invoice_imports.sql", "0025_customer_origin.sql",
-                                        "0026_order_status_cancelled.sql", "0027_order_carrier_labels.sql"]
+                                        "0026_order_status_cancelled.sql", "0027_order_carrier_labels.sql", "0028_bambulab_id.sql"]
 
     raw = _raw(fresh_db)
     for table, rows in want.items():
