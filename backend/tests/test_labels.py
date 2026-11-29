@@ -535,7 +535,7 @@ def test_the_preview_says_which_sheet_and_place_every_order_gets_in_the_order_as
     (template,) = templates(owner)
     anna, bram, cees = three(owner)
     answer = several(owner, [cees, anna, bram], template, slot=slot, path=PREVIEW).get_json()
-    assert answer["places"] == [{"order_id": o["id"], "sheet": sheet, "slot": place} for o, (sheet, place) in zip([cees, anna, bram], expected)]
+    assert answer["places"] == [{"order_id": o["id"], "sheet": sheet, "slot": place, "kind": "own"} for o, (sheet, place) in zip([cees, anna, bram], expected)]
     pdf = several(owner, [cees, anna, bram], template, slot=slot).data                                              # and the PDF has them there
     for order_name, (sheet, place) in zip(("Cees Culemborg", "Anna Aalst", "Bram Breda"), expected):
         assert order_name in written(pdf, sheet - 1, upper=(place == 1))

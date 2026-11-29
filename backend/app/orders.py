@@ -9,6 +9,7 @@ import re
 import uuid
 from datetime import date
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
+from typing import NamedTuple
 
 from flask import Blueprint, Response, g, jsonify, request
 
@@ -629,10 +630,22 @@ def get_label(order_id):
     return Response(content, mimetype="application/pdf", headers={"Content-Disposition": f'attachment; filename="Label-{order["number"]}.pdf"'})
 
 
-def _labels_request() -> tuple:
+class LabelJob(NamedTuple):
+    """What a request for the labels of several orders comes to: the orders in the order asked for, the business details, the logo, the template, the place of
+    the first label and the carrier's labels that these orders have ({order id: the label})."""
+    orders: list
+    business: dict
+    logo: "dict | None"
+    template: dict
+    slot: int
+    carriers: dict
+
+
+def _labels_request() -> LabelJob:
     """What a request for the labels of several orders says, checked: `order_ids` (1 to `labels.MAX_LABELS`; an order named twice counts once), `template` (an id)
-    and `slot`, the place of the first label (default 1). Gives the orders in the order asked for, the business details, the logo, the template and the place.
-    All of the orders must be there: one that is not makes the whole request a 404, so a label never goes missing from a batch without the person knowing."""
+    and `slot`, the place of the first label (default 1). All of the orders must be there: one that is not makes the whole request a 404, so a label never goes
+    missing from a batch without the person knowing. An order that has a carrier's label is printed with **that** label (it is what goes on the parcel), so the
+    carrier's labels are read here with the orders, and the batch and its preview decide the same way."""
     body = json_body()
     ids = body.get("order_ids")
     if not isinstance(ids, list) or not ids or len(ids) > labels.MAX_LABELS:
@@ -647,20 +660,23 @@ def _labels_request() -> tuple:
     template_id = str(body.get("template") or "").strip().lower()
     with pool().read() as conn:
         rows = conn.execute("SELECT * FROM orders WHERE id IN (SELECT value FROM json_each(%s))", (id_list(wanted),)).fetchall()
+        carriers = {str(row["order_id"]): bytes(row["content"]) for row in conn.execute(
+            "SELECT order_id, content FROM order_carrier_labels WHERE order_id IN (SELECT value FROM json_each(%s))", (id_list(wanted),)).fetchall()}
         shared = preferences.shared(conn)
         logo = invoice_logo.load(conn)
     if len(rows) != len(wanted):
         raise ApiError(404, "err.order_not_found")
     by_id = {str(row["id"]): row for row in rows}
-    return [by_id[i] for i in wanted], shared.get("business") or {}, logo, _label_template(shared, template_id), slot
+    return LabelJob([by_id[i] for i in wanted], shared.get("business") or {}, logo, _label_template(shared, template_id), slot, carriers)
 
 
 @bp.post("/labels")
 def make_labels():
-    """The labels of these orders (`{order_ids, template, slot}`) as one PDF: every label made by the same template, so they all look alike, the first in place
-    `slot` of the first sheet and the rest after it, on a new sheet when one is full. Like a single label it says what the orders say now and is not kept."""
-    orders, business, logo, template, slot = _labels_request()
-    content = labels.render_many(orders, business, logo, template, slot)
+    """The labels of these orders (`{order_ids, template, slot}`) as one PDF: the first in place `slot` of the first sheet and the rest after it, on a new sheet
+    when one is full. An order that has a carrier's label gets that label; every other order gets a label made by the one template, so those all look alike.
+    Like a single label it says what the orders say now and is not kept."""
+    job = _labels_request()
+    content = labels.render_many(job.orders, job.business, job.logo, job.template, job.slot, carriers=job.carriers)
     return Response(content, mimetype="application/pdf", headers={"Content-Disposition": f'attachment; filename="Labels-{date.today().isoformat()}.pdf"'})
 
 
@@ -669,15 +685,17 @@ def preview_labels():
     """What `make_labels` would print, as one PNG per sheet (base64, for the screen to show as it is): the PDF itself, turned into pictures, with the places of the sheet outlined.
     Nothing is made or kept: the same request is what the *Labels maken* button then sends. A long batch is shown in parts of `labels.PREVIEW_SHEETS` sheets: `offset` is the
     number of the first sheet wanted (from 0, default 0); the answer has the number of `labels` and of `sheets` there are in all, the `places` (sheet from 1 and place from 1) that
-    `labels.plan` gives each order, so the screen shows where every label goes without working it out again, and the `pages` from `offset` on."""
-    orders, business, logo, template, slot = _labels_request()
+    `labels.plan` gives each order and which `kind` of label it gets there (`carrier`: the label of the carrier kept on the order, else `own`: made from the template), so
+    the screen shows where every label goes without working it out again, and the `pages` from `offset` on."""
+    job = _labels_request()
     offset = json_body().get("offset", 0)
     if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
         raise ApiError(400, "label.err_offset")
-    sheets, pages = labels.preview(orders, business, logo, template, slot, offset)
-    places = [{"order_id": str(order["id"]), "sheet": number + 1, "slot": place}
-              for (number, place), order in zip(labels.plan(len(orders), labels.FORMATS[template["format"]], slot), orders)]
-    return jsonify({"labels": len(orders), "sheets": sheets, "offset": offset, "places": places, "pages": [base64.b64encode(png).decode("ascii") for png in pages]})
+    sheets, pages = labels.preview(job.orders, job.business, job.logo, job.template, job.slot, offset, carriers=job.carriers)
+    places = [{"order_id": str(order["id"]), "sheet": number + 1, "slot": place, "kind": "carrier" if str(order["id"]) in job.carriers else "own"}
+              for (number, place), order in zip(labels.plan(len(job.orders), labels.FORMATS[job.template["format"]], job.slot), job.orders)]
+    return jsonify({"labels": len(job.orders), "sheets": sheets, "offset": offset, "places": places, "pages": [base64.b64encode(png).decode("ascii") for png in pages]})
+
 
 # --- the carrier's label ------------------------------------------------------------------------------------------
 # The PDF a carrier sends for a parcel (PostNL, through Marktplaats), kept on the order and printed on the same sheets as the order's own label. It belongs

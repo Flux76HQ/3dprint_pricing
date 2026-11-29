@@ -291,10 +291,11 @@ def _guides(canvas: Canvas, sheet: Sheet) -> None:
     canvas.restoreState()
 
 
-def render_many(orders: list, business: dict, logo: "dict | None", template: dict, first_slot: int = 1, *, guides: bool = False) -> bytes:
+def render_many(orders: list, business: dict, logo: "dict | None", template: dict, first_slot: int = 1, *, guides: bool = False, carriers: "dict | None" = None) -> bytes:
     """The labels of these orders, in the order given, on as many sheets of the template's sheet as it takes (`plan`): the first in place number `first_slot`,
-    the places before it and after the last label stay empty. Every label is drawn by the same layout from the same template, so they all look alike.
-    `guides` is for the preview only."""
+    the places before it and after the last label stay empty. Every label that is drawn from an order is drawn by the same layout from the same template, so
+    they all look alike. `carriers` is {order id: the carrier's label as `carrier_clean` keeps it}: an order in it gets **that** label in its place, laid on the
+    sheet as `render_carrier` does, and no label of the template (the carrier's label is what goes on the parcel). `guides` is for the preview only."""
     sheet, draw = FORMATS.get(template["format"]), LAYOUTS.get(template["layout"])
     if sheet is None or draw is None:                                       # a sheet or layout that a later release no longer has
         raise ApiError(404, "label.err_no_template")
@@ -307,18 +308,34 @@ def render_many(orders: list, business: dict, logo: "dict | None", template: dic
     canvas = Canvas(buffer, pagesize=(sheet.page_mm[0] * mm, sheet.page_mm[1] * mm), pageCompression=1)
     canvas.setTitle(translate(data[0].lang, "label.title", n=data[0].number) if len(data) == 1 else translate(data[0].lang, "label.title_many", count=len(data)))
     canvas.setAuthor(_one_line(business.get("name")))
-    current = -1
-    for (number, place), label in zip(plan(len(data), sheet, first_slot), data):
+    current, laid = -1, []
+    for (number, place), order, label in zip(plan(len(data), sheet, first_slot), orders, data):
         while current < number:                                             # the next sheet (the first one too), with its guides
             if current >= 0:
                 canvas.showPage()
             current += 1
             if guides:
                 _guides(canvas, sheet)
-        draw(canvas, _box(sheet, place), label)
+        if carriers and str(order["id"]) in carriers:                        # its place stays free here and the carrier's label is laid on it below
+            laid.append((number, place, carriers[str(order["id"])]))
+        else:
+            draw(canvas, _box(sheet, place), label)
     canvas.showPage()
     canvas.save()
-    return buffer.getvalue()
+    return _lay_carriers(buffer.getvalue(), laid, sheet) if laid else buffer.getvalue()
+
+
+def _lay_carriers(pdf: bytes, laid: list, sheet: Sheet) -> bytes:
+    """`pdf` with the carrier's labels laid on it: `laid` is [(sheet number from 0, place from 1, the label)]. The title and author stay."""
+    try:
+        writer = PdfWriter(clone_from=BytesIO(pdf))
+        for number, place, content in laid:
+            _place_carrier(writer.pages[number], content, _box(sheet, place))
+        out = BytesIO()
+        writer.write(out)
+    except Exception:                                                       # what is kept was checked when it was kept: a row that cannot be read is damaged
+        raise ApiError(422, "label.err_carrier_pdf") from None
+    return out.getvalue()
 
 
 def render(order: dict, business: dict, logo: "dict | None", template: dict, slot: int) -> bytes:
@@ -352,10 +369,11 @@ def preview_pages(pdf: bytes, start: int = 0, count: int = PREVIEW_SHEETS) -> tu
     return total, pages
 
 
-def preview(orders: list, business: dict, logo: "dict | None", template: dict, first_slot: int = 1, start: int = 0) -> tuple:
+def preview(orders: list, business: dict, logo: "dict | None", template: dict, first_slot: int = 1, start: int = 0, *, carriers: "dict | None" = None) -> tuple:
     """(the number of sheets that `render_many` makes for these orders, a PNG of each of `PREVIEW_SHEETS` of them from sheet number `start`, counted from 0),
-    with the places of the sheet outlined. A long batch is looked at in parts: the screen asks for the next part when the person wants to see it."""
-    return preview_pages(render_many(orders, business, logo, template, first_slot, guides=True), start)
+    with the places of the sheet outlined; `carriers` as for `render_many`. A long batch is looked at in parts: the screen asks for the next part when the person wants to see it."""
+    return preview_pages(render_many(orders, business, logo, template, first_slot, guides=True, carriers=carriers), start)
+
 
 # --- the carrier's own label ---------------------------------------------------------------------------------------
 
@@ -405,6 +423,18 @@ def carrier_clean(content: bytes) -> bytes:
     return out.getvalue()
 
 
+def _place_carrier(sheet_page, content: bytes, box: Box) -> None:
+    """Lays the page of a carrier's label (as `carrier_clean` keeps it) on this page of a sheet, in `box`: as large as fits with `CARRIER_MARGIN` round it, never
+    stretched, centred, placed by where the page's own box starts and not by its corner. Used for one label (`render_carrier`) and for a batch (`render_many`)."""
+    page = PdfReader(BytesIO(content)).pages[0]
+    left, bottom = float(page.mediabox.left), float(page.mediabox.bottom)
+    width, height = float(page.mediabox.width), float(page.mediabox.height)
+    margin = min(CARRIER_MARGIN, min(box.width, box.height) / 10)
+    scale = min((box.width - 2 * margin) / width, (box.height - 2 * margin) / height)
+    sheet_page.merge_transformed_page(page, Transformation().translate(-left, -bottom).scale(scale, scale).translate(
+        box.x + (box.width - width * scale) / 2, box.y + (box.height - height * scale) / 2))
+
+
 def render_carrier(order: dict, business: dict, content: bytes, template: dict, slot: int) -> bytes:
     """One page the size of the template's sheet with the carrier's label (as `carrier_clean` keeps it) in place number `slot`, as large as fits in the place
     with `CARRIER_MARGIN` round it, never stretched, and centred; the rest of the sheet stays empty. Only the template's sheet counts: its layout and fields
@@ -414,17 +444,9 @@ def render_carrier(order: dict, business: dict, content: bytes, template: dict, 
         raise ApiError(404, "label.err_no_template")
     if not 1 <= slot <= len(sheet.slots):
         raise ApiError(400, "label.err_slot", max=len(sheet.slots))
-    box = _box(sheet, slot)
     try:
-        page = PdfReader(BytesIO(content)).pages[0]
-        left, bottom = float(page.mediabox.left), float(page.mediabox.bottom)
-        width, height = float(page.mediabox.width), float(page.mediabox.height)
-        margin = min(CARRIER_MARGIN, min(box.width, box.height) / 10)
-        scale = min((box.width - 2 * margin) / width, (box.height - 2 * margin) / height)
         writer = PdfWriter()
-        sheet_page = writer.add_blank_page(width=sheet.page_mm[0] * mm, height=sheet.page_mm[1] * mm)
-        sheet_page.merge_transformed_page(page, Transformation().translate(-left, -bottom).scale(scale, scale).translate(
-            box.x + (box.width - width * scale) / 2, box.y + (box.height - height * scale) / 2))
+        _place_carrier(writer.add_blank_page(width=sheet.page_mm[0] * mm, height=sheet.page_mm[1] * mm), content, _box(sheet, slot))
         lang = invoice_docs.invoice_language(business)
         writer.add_metadata({"/Title": translate(lang, "label.title", n=order["number"]), "/Author": _one_line(business.get("name"))})
         out = BytesIO()

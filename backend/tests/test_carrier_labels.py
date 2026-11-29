@@ -14,7 +14,7 @@ from tests import carrier_labels as fixtures
 from tests.test_auth_api import H
 from tests.test_backup import NL, backup
 from tests.test_domain_api import owner                      # noqa: F401  (fixture)
-from tests.test_labels import templates, texts
+from tests.test_labels import LABELS, PREVIEW, dark, pictures, several, templates, texts, three, written
 from tests.test_orders import new_order
 from tests.test_users import join_with_passkey
 
@@ -304,3 +304,70 @@ def test_a_label_of_an_order_that_is_not_in_the_file_is_let_go_and_an_older_file
     del old["order_carrier_labels"]
     old["format_version"] = 10                                                                # a file from before there were labels
     assert owner.post("/api/backup/restore", json=old, headers=H).status_code == 200 and count(app) == 0 and carrier(owner, order) is None
+
+
+# --- in a batch of labels --------------------------------------------------------------------------------------
+
+def test_in_a_batch_an_order_with_a_carrier_label_gets_that_label_and_the_others_get_the_template(owner):
+    (template,) = templates(owner)
+    anna, bram, cees = three(owner)
+    assert put_label(owner, bram, LABEL).status_code == 200
+    pdf = several(owner, [anna, bram, cees], template).data
+    assert len(PdfReader(io.BytesIO(pdf)).pages) == 2
+    everything = " ".join(t for page in (0, 1) for _, _, t in texts(pdf, page))
+    assert "Anna Aalst" in written(pdf, 0, upper=True) and "Cees Culemborg" in written(pdf, 1, upper=True)           # the others: the template's label
+    assert fixtures.RECIPIENT[0] in written(pdf, 0, upper=False)                                                      # Bram's place holds the carrier's label
+    assert "Bram" not in everything and "Bramweg" not in everything                                                   # and nothing of the label made from his order
+    # it is laid exactly as when that label is printed alone in that place
+    single = print_label(owner, bram, template, slot=2).data
+    lower = [(round(x, 1), round(y, 1), t) for x, y, t in texts(pdf, 0) if y < labels.FORMATS["a4_2xa5"].page_mm[1] * mm / 2]
+    assert lower and sorted(lower) == sorted((round(x, 1), round(y, 1), t) for x, y, t in texts(single))
+
+
+def test_a_batch_of_orders_that_all_have_a_carrier_label_holds_only_those_labels(owner):
+    (template,) = templates(owner)
+    anna, bram, cees = three(owner)
+    for number, order in enumerate((anna, bram, cees)):
+        assert put_label(owner, order, fixtures.label(code=f"3STEST00000000{number}")).status_code == 200
+    pdf = several(owner, [anna, bram, cees], template, slot=2).data
+    reader = PdfReader(io.BytesIO(pdf))
+    assert len(reader.pages) == 2                                                                                      # place 2 of sheet 1, then sheet 2
+    assert [t for page in (0, 1) for _, _, t in texts(pdf, page)].count(fixtures.RECIPIENT[0]) == 3
+    assert written(pdf, 0, upper=True) == "" and fixtures.RECIPIENT[0] in written(pdf, 0, upper=False)
+    assert "Aalst" not in " ".join(t for page in (0, 1) for _, _, t in texts(pdf, page))                              # none of their own labels
+    assert reader.metadata.title == "Labels van 3 bestellingen"                                                        # the title of the batch stays
+
+
+def test_without_its_carrier_label_the_order_gets_its_own_label_again_and_the_batch_changes_nothing(owner, app):
+    (template,) = templates(owner)
+    anna, bram, _ = three(owner)
+    put_label(owner, bram, LABEL)
+    before = kept(app, bram)["content"]
+    assert "Bram" not in " ".join(t for _, _, t in texts(several(owner, [anna, bram], template).data))
+    assert several(owner, [anna, bram], template, path=PREVIEW).status_code == 200
+    assert bytes(kept(app, bram)["content"]) == bytes(before) and count(app) == 1                                     # a batch only reads it
+    assert owner.delete(f"/api/orders/{bram['id']}/carrier-label", headers=NL).status_code == 200
+    assert "Bram Breda" in " ".join(t for _, _, t in texts(several(owner, [anna, bram], template).data))
+
+
+def test_the_preview_says_which_orders_get_their_carrier_label_and_shows_it(owner):
+    (template,) = templates(owner)
+    anna, bram, cees = three(owner)
+    put_label(owner, bram, LABEL)
+    res = several(owner, [anna, bram, cees], template, path=PREVIEW)
+    first, second = pictures(res)
+    assert [(p["sheet"], p["slot"], p["kind"]) for p in res.get_json()["places"]] == [(1, 1, "own"), (1, 2, "carrier"), (2, 1, "own")]
+    assert dark(first, upper=True) > 500 and dark(first, upper=False) > 500                                           # the carrier's label (barcode and all) is in the picture
+    assert dark(second, upper=False) == 0
+
+
+@pytest.mark.parametrize("path", [LABELS, PREVIEW])
+def test_a_carrier_label_that_cannot_be_read_stops_the_batch_instead_of_leaving_a_gap(owner, app, path):
+    (template,) = templates(owner)
+    anna, bram, _ = three(owner)
+    put_label(owner, bram, LABEL)
+    with app.extensions["pool"].connection() as conn:
+        conn.execute("UPDATE order_carrier_labels SET content = %s WHERE order_id = %s", (b"%PDF-1.4 not really a pdf", bram["id"]))
+    res = several(owner, [anna, bram], template, path=path)
+    assert res.status_code == 422 and res.get_json()["error"] == "This is not a usable PDF file."
+

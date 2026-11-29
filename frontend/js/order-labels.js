@@ -21,10 +21,10 @@ export const slotsOf = (options, template) => options.formats.find((f) => f.id =
 export const placeAfter = (slots, slot, count) => slots[(Math.max(slots.findIndex((s) => s.id === slot), 0) + count) % slots.length].id;
 
 /**
- * The labels of these orders (rows of the overview of orders), in one PDF. The person picks the template (every label is made by it, so they all look
- * alike) and the place on the sheet where the first one goes, sees the orders with the sheet and place each gets, and sees the sheets as they will be
- * printed: the server makes the preview from the very PDF it then hands out, so what is shown is what is printed. A long batch is shown in parts.
- * An order can be taken out here. `ctx.prefs.label_templates` is read when it is needed, never copied. Resolves true when the PDF was made.
+ * The labels of these orders (rows of the overview of orders), in one PDF. The person picks the template (every label that is made from an order is made by
+ * it, so they all look alike) and the place on the sheet where the first one goes, sees the orders with the sheet and place each gets, and sees the sheets as
+ * they will be printed: the server makes the preview from the very PDF it then hands out, so what is shown is what is printed. An order that has a label of
+ * the carrier gets that one, and the list says so (the server decides: `kind` of each place). A long batch is shown in parts. An order can be taken out here. `ctx.prefs.label_templates` is read when it is needed, never copied. Resolves true when the PDF was made.
  */
 export function labelsDialog(rows, ctx) {
   return new Promise((resolve) => {
@@ -41,6 +41,7 @@ export function labelsDialog(rows, ctx) {
     const body = h('div', { class: 'stack' });
     const dialog = enhanceDialog(h('dialog', { class: 'glass sheet labels-dialog' }, body));
     const intro = h('p', { class: 'muted' }, t('orders.labels_intro', { n: orders.length }));
+    const carrierNote = h('p', { class: 'hint', hidden: true });                 // says how many orders get the label of their carrier, when there are any
     const failure = h('p', { class: 'error', role: 'alert', hidden: true });
     const controls = h('div', { class: 'labels-controls' });
     const list = h('ol', { class: 'labels-orders' });
@@ -74,11 +75,15 @@ export function labelsDialog(rows, ctx) {
           h('div', { class: 'labels-order-text' },
             h('strong', {}, titleOf(o)),
             h('span', { class: 'muted' }, [o.customer_name, o.subject ? t('orders.number', { n: o.number }) : null, o.city].filter(Boolean).join(' · ')),
-            place ? h('span', { class: 'labels-order-place' }, t('orders.labels_place', { sheet: place.sheet, slot: slot ? slot.name : place.slot })) : null),
+            place ? h('span', { class: 'labels-order-place' }, t('orders.labels_place', { sheet: place.sheet, slot: slot ? slot.name : place.slot })) : null,
+            place?.kind === 'carrier' ? h('span', { class: 'badge labels-order-kind' }, t('orders.labels_carrier')) : null),
           h('button', { class: 'btn small icon-only', type: 'button', title: t('orders.labels_remove', { name: titleOf(o) }), 'aria-label': t('orders.labels_remove', { name: titleOf(o) }),
             disabled: orders.length === 1, onclick: () => remove(o) }, icon('close')));
       }));
       make.disabled = !orders.length || !options;
+      const carriers = [...places.values()].filter((p) => p.kind === 'carrier').length;
+      carrierNote.hidden = !carriers;
+      carrierNote.textContent = carriers ? t('orders.labels_carrier_hint', { n: carriers }) : '';
     }
 
     function remove(order) {
@@ -145,7 +150,7 @@ export function labelsDialog(rows, ctx) {
       body.replaceChildren(h('h2', {}, t('orders.labels_title')), h('p', { class: 'muted' }, t('orders.label_none')),
         h('div', { class: 'row end' }, cancel, h('a', { class: 'btn primary', href: '#/instellingen/labels', onclick: () => dialog.close() }, t('orders.label_settings'))));
     } else {
-      body.replaceChildren(h('h2', {}, t('orders.labels_title')), intro, controls, failure,
+      body.replaceChildren(h('h2', {}, t('orders.labels_title')), intro, controls, carrierNote, failure,
         h('div', { class: 'labels-columns' },
           h('section', { class: 'labels-column' }, h('h3', {}, t('orders.labels_orders')), list),
           h('section', { class: 'labels-column wide' }, h('h3', {}, t('orders.labels_preview')), preview, h('div', { class: 'row' }, more))),
