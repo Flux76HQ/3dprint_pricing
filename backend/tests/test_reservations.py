@@ -63,6 +63,20 @@ def test_an_order_in_progress_reserves_too_and_lets_go_when_it_is_sent(owner):
     assert Decimal(kind(owner, r["id"])["reserved_g"]) == 0
 
 
+def test_a_cancelled_order_reserves_nothing_and_lets_go_when_it_is_cancelled(owner):
+    r = roll(owner)
+    p = model(owner, r["id"], grams=100)
+    order = new_order(owner, [model_line(p, 2)])
+    assert Decimal(kind(owner, r["id"])["reserved_g"]) == 200
+    assert owner.patch(f"/api/orders/{order['id']}/status", json={"status": "geannuleerd"}, headers=H).status_code == 200
+    assert Decimal(kind(owner, r["id"])["reserved_g"]) == 0                                    # the print will not be made: the filament is free again
+    new_order(owner, [model_line(p, 4)], status="geannuleerd")                                    # and one that starts cancelled never held any
+    assert Decimal(kind(owner, r["id"])["reserved_g"]) == 0
+    assert check(owner, [model_line(p, 2)], status="geannuleerd")["reserving"] is False
+    assert owner.patch(f"/api/orders/{order['id']}/status", json={"status": "nieuw"}, headers=H).status_code == 200
+    assert Decimal(kind(owner, r["id"])["reserved_g"]) == 200                                    # taking the cancellation back reserves it again
+
+
 def test_sent_or_done_orders_let_go(owner):
     r = roll(owner)
     p = model(owner, r["id"], grams=100)

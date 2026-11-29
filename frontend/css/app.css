@@ -844,6 +844,7 @@ select.status[data-status="in_behandeling"] { --st: var(--st-work); }
 select.status[data-status="verwerkt"] { --st: var(--st-busy); }
 select.status[data-status="verstuurd"] { --st: var(--st-sent); }
 select.status[data-status="afgehandeld"] { --st: var(--st-done); }
+select.status[data-status="geannuleerd"] { --st: var(--danger); }
 
 /* Buttons */
 .btn { font-weight: 600; letter-spacing: .005em; transition: background-color .15s var(--ease), border-color .15s var(--ease), box-shadow .15s var(--ease), transform .1s var(--ease); }

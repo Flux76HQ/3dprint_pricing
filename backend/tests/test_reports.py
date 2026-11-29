@@ -37,6 +37,15 @@ def test_only_sent_or_done_orders_count_unless_asked(owner):
     assert report(owner, include_open="true")["totals"]["orders"] == 5
 
 
+def test_a_cancelled_order_never_counts_not_even_when_open_ones_are_asked_for(owner):
+    sale(owner, status="verstuurd")
+    sale(owner, status="geannuleerd")
+    sale(owner, status="nieuw")
+    assert report(owner)["totals"]["orders"] == 1
+    assert report(owner, include_open="true")["totals"]["orders"] == 2
+    assert [o["status"] for o in report(owner, include_open="true")["orders"]].count("geannuleerd") == 0
+
+
 def test_a_line_without_a_cost_price_is_counted_not_guessed(owner):
     new_order(owner, [line("Verzending", 1, "6.05", "21")], status="verstuurd", order_date=date.today().isoformat())
     totals = report(owner)["totals"]
