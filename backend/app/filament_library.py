@@ -587,7 +587,9 @@ def _shelf_roll(source: dict, entry: dict, paid: Decimal, note: str) -> dict:
     brings the temperatures, the colour code and the SpoolmanDB source along, and the barcode of the entry (else the line's)."""
     values = {k: source[k] for k in ("brand", "product_type", "material", "colour", "colour_hex", "roll_weight_g", "diameter_mm", "print_temp_c", "bed_temp_c",
                                      "spoolmandb_id")}
-    values.update(barcode=source["barcode"] or entry["barcode"] or "", price=paid, remaining_g=source["roll_weight_g"], notes=note, notify_low=False)
+    # The Bambu Lab ID is on the invoice line itself (the library's entry has it too, once it is completed): the roll has it from the day it comes in.
+    values.update(barcode=source["barcode"] or entry["barcode"] or "", price=paid, remaining_g=source["roll_weight_g"], notes=note, notify_low=False,
+                  bambulab_id=shop_id(source["brand"], source["filament_id"] or entry["filament_id"]))
     return _validated(RESOURCES["spools"][1], values, partial=False)
 
 
