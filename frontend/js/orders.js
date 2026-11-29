@@ -1,4 +1,4 @@
-import { api, downloadFile } from './api.js';
+import { api, downloadFile, upload } from './api.js';
 import { coverFileUrl, coverUrl } from './ai-images.js';
 import { formatDate, t } from './i18n.js';
 import { customerFields, customerLines, customerPicker, emptyCustomer, originFields } from './customers.js';
@@ -7,7 +7,7 @@ import { listView } from './listview.js';
 import { labelsDialog, loadLabelChoice, placeAfter, rememberLabelChoice, slotsOf } from './order-labels.js';
 import { openLightbox } from './lightbox.js';
 import { setDirty } from './updates.js';
-import { ROUNDINGS, backLink, confirmDialog, enhanceDialog, eur, field, fill, fmt, h, headAction, icon, numberInput, parseNum, saveBlob, spoolName, toast } from './ui.js';
+import { ROUNDINGS, backLink, confirmDialog, dropZone, enhanceDialog, eur, field, fill, fmt, h, headAction, icon, numberInput, parseNum, saveBlob, spoolName, toast } from './ui.js';
 
 // The stages of an order, in order. The words come from the language files.
 export const STATUSES = ['nieuw', 'in_behandeling', 'verwerkt', 'verstuurd', 'afgehandeld', 'geannuleerd'];
@@ -620,6 +620,7 @@ function buildEditor(order, navigate, ctx) {
   // sheet, so a half-used sheet can be used up.
   const labelChoice = loadLabelChoice();                                           // the same choice as the labels of the overview (`order-labels.js`)
   let labelOptions = null;
+  let carrier = order ? order.carrier_label || null : null;                       // the carrier's label kept on this order (what the server says of it, never its content)
   const labelTemplates = () => ctx.prefs.label_templates || [];                    // read when it is needed, never copied
   const rememberLabel = () => rememberLabelChoice(labelChoice);
 
@@ -640,7 +641,16 @@ function buildEditor(order, navigate, ctx) {
       slots.length > 1 ? field(t('orders.label_slot'), h('select', { onchange: (e) => { labelChoice.slot = Number(e.target.value); rememberLabel(); } },
         slots.map((s) => h('option', { value: String(s.id), selected: s.id === labelChoice.slot }, s.name))), t('orders.label_slot_hint')) : null,
       h('button', { class: 'btn', type: 'button', disabled: !state.id, onclick: makeLabel, id: 'make-label' }, icon('printer'), h('span', {}, t('orders.label_make'))),
-      state.id ? null : h('p', { class: 'muted' }, t('orders.save_first')));
+      state.id ? null : h('p', { class: 'muted' }, t('orders.save_first')),
+      carrierPart());
+  }
+
+  // The place on the sheet moves on after a label of either kind: it is one sheet of sticker paper, whoever's label was on the last place.
+  function nextPlace() {
+    const used = labelTemplates().find((x) => x.id === labelChoice.template);
+    if (!used) return;
+    labelChoice.slot = placeAfter(slotsOf(labelOptions, used), labelChoice.slot, 1);      // the next label on the sheet
+    rememberLabel();
   }
 
   async function makeLabel() {
@@ -650,11 +660,56 @@ function buildEditor(order, navigate, ctx) {
       const { blob, name } = await downloadFile(`/api/orders/${state.id}/label?template=${encodeURIComponent(labelChoice.template)}&slot=${labelChoice.slot}`);
       saveBlob(blob, name);
       toast(t('orders.label_made', { name }));
-      const used = labelTemplates().find((x) => x.id === labelChoice.template);
-      if (used) {
-        labelChoice.slot = placeAfter(slotsOf(labelOptions, used), labelChoice.slot, 1);      // the next label on the sheet
-        rememberLabel();
-      }
+      nextPlace();
+      drawLabel();
+    } catch (e) { toast(e.message, 'error'); }
+  }
+
+  // --- the carrier's label -----------------------------------------------------------------
+  // The PDF PostNL sends for the parcel (through Marktplaats, say), kept on the order and printed on the sheet and place picked above. It is dropped on the zone,
+  // pasted (Ctrl/Cmd+V after copying the file in the mail) or picked; a new one replaces the old. It belongs to the order, so nothing of the order has to be saved first.
+  const kilobytes = (bytes) => `${Math.max(1, Math.round(bytes / 1024))} kB`;
+  const carrierWhy = { type: 'orders.carrier_only_pdf', many: 'orders.carrier_many', empty: 'orders.carrier_empty', disabled: 'orders.carrier_save_first' };
+
+  function carrierPart() {
+    return h('div', { class: 'stack carrier' },
+      h('h4', {}, t('orders.carrier_title')),
+      carrier ? h('div', { class: 'stack' },
+        h('div', { class: 'row between' },
+          h('p', { class: 'status-line', id: 'carrier-file' }, t('orders.carrier_file', { name: carrier.filename, size: kilobytes(carrier.size_bytes), date: formatDate(carrier.created_at, { dateStyle: 'medium' }) })),
+          removeBtn(t('orders.carrier_remove'), removeCarrier)),
+        h('button', { class: 'btn', type: 'button', onclick: printCarrier, id: 'print-carrier' }, icon('printer'), h('span', {}, t('orders.carrier_make')))) : null,
+      dropZone({ accept: '.pdf,application/pdf', title: t(carrier ? 'orders.carrier_replace' : 'orders.carrier_drop'), hint: t('orders.carrier_drop_hint'), busyText: t('orders.carrier_busy'),
+        disabled: !state.id, onFile: keepCarrier, onReject: (why) => toast(t(carrierWhy[why]), 'error') }));
+  }
+
+  async function keepCarrier(file) {
+    const form = new FormData();
+    form.append('file', file, file.name || 'label.pdf');
+    try {
+      carrier = (await upload(`/api/orders/${state.id}/carrier-label`, form, 'PUT')).carrier_label;
+      toast(t('orders.carrier_saved'));
+    } catch (e) { toast(e.message, 'error'); }
+    drawLabel();
+  }
+
+  async function printCarrier() {
+    if (!state.id || !carrier) return;
+    try {
+      const { blob, name } = await downloadFile(`/api/orders/${state.id}/carrier-label?template=${encodeURIComponent(labelChoice.template)}&slot=${labelChoice.slot}`);
+      saveBlob(blob, name);
+      toast(t('orders.label_made', { name }));
+      nextPlace();
+      drawLabel();
+    } catch (e) { toast(e.message, 'error'); }
+  }
+
+  async function removeCarrier() {
+    if (!(await confirmDialog(t('orders.carrier_remove_confirm')))) return;
+    try {
+      await api('DELETE', `/api/orders/${state.id}/carrier-label`);
+      carrier = null;
+      toast(t('orders.carrier_removed'));
       drawLabel();
     } catch (e) { toast(e.message, 'error'); }
   }
