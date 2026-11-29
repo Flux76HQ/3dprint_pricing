@@ -554,6 +554,8 @@ code { overflow-wrap: anywhere; white-space: normal; }
 .spoolman-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; font-size: .875rem; }
 .spoolman-bar[hidden] { display: none; }
 @media (max-width: 600px) { .spoolman-bar { flex: 1 1 100%; justify-content: space-between; } }
+/* What *Merge identical filaments* is about to change, listed in the confirmation: it scrolls inside the dialog rather than making the dialog taller than the screen. */
+.merge-list { margin: 0; padding-left: 1.2em; max-height: 40vh; overflow-y: auto; font-size: .875rem; overflow-wrap: anywhere; }
 
 /* HaspelSync on the Printers page (js/haspelsync.js): what each printer is doing now and what is loaded in it. */
 /* What the AI pictures cost (js/ai-images.js): the amount stands on the right of its set */
