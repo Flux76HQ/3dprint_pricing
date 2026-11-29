@@ -33,6 +33,7 @@ const ICONS = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  upload: '<path d="M12 15V4M7 9l5-5 5 5M5 20h14"/>',
   restore: '<path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/><path d="M12 8v4l3 2"/>',
   collapse: '<path d="m15 6-6 6 6 6"/>',
   expand: '<path d="m9 6 6 6-6 6"/>',
@@ -192,6 +193,99 @@ export function toast(message, kind = 'info') {
   const el = h('div', { class: `toast ${kind}` }, message);
   document.getElementById('toasts').append(el);
   setTimeout(() => el.remove(), kind === 'error' ? 7000 : 3500);
+}
+
+// --- a place to hand a file to -------------------------------------------------------------------------------------
+// The file can be dropped on the zone (out of a mail, the desktop or a folder), pasted (Ctrl/Cmd+V once the file is copied: anywhere on the page, a paste has no
+// place to aim at) or picked with the browser's own button. All three end in `onFile(file)`, so a screen handles one thing. Nothing here is the screen's own
+// wording: the texts are given, and `onReject(why)` says why a drop or paste was not taken ('type': not what this zone takes, 'many': more than one, 'empty': it
+// came with no file, which is what some webmail does with an attachment, 'disabled': the zone is there but takes nothing yet) for the screen to word.
+
+let pasteTarget = null;                                       // the zone that a paste goes to: the one drawn last (only one is on a page); one that has left the page is no target
+let guarded = false;
+
+const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+const inZone = (el) => !!el?.closest?.('.drop-zone');
+
+/** Whether `file` is what `accept` names, in the words of an `<input accept>`: extensions (`.pdf`), types (`application/pdf`) and families (`image/*`). */
+function accepted(file, accept) {
+  const name = file.name.toLowerCase();
+  return accept.split(',').map((a) => a.trim().toLowerCase()).filter(Boolean)
+    .some((a) => (a.startsWith('.') ? name.endsWith(a) : a.endsWith('/*') ? file.type.startsWith(a.slice(0, -1)) : file.type === a));
+}
+
+/** Once, for the whole page, when the first zone is made. */
+function guardPage() {
+  if (guarded) return;
+  guarded = true;
+  const live = () => !!pasteTarget && pasteTarget.zone.isConnected;
+  // A file that lands beside the zone would make the browser open it in place of the app, and what was typed and not saved is gone: refuse it there, quietly.
+  window.addEventListener('dragover', (e) => {
+    if (!live() || !hasFiles(e)) return;
+    e.preventDefault();
+    if (!inZone(e.target)) e.dataTransfer.dropEffect = 'none';
+  });
+  window.addEventListener('drop', (e) => { if (live() && hasFiles(e) && !inZone(e.target)) e.preventDefault(); });
+  // While a file is on its way over the page, the zone shows where it can go.
+  let depth = 0;
+  const ready = (on) => { if (live()) pasteTarget.zone.classList.toggle('ready', on); };
+  window.addEventListener('dragenter', (e) => { if (hasFiles(e)) { depth += 1; ready(true); } });
+  window.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) ready(false); });         // (no check of the types: only a drag with files ever raised `depth`)
+  window.addEventListener('drop', () => { depth = 0; ready(false); });
+  window.addEventListener('paste', (e) => {
+    const target = pasteTarget;
+    if (!target || !target.zone.isConnected || document.querySelector('dialog[open]')) return;     // (a dialog is on top: the page behind it is not the one being pasted into)
+    const files = [...(e.clipboardData?.files || [])];
+    if (!files.length) return;                                // words are pasted as always, wherever the focus is
+    e.preventDefault();
+    target.take(files);
+  });
+}
+
+/** A zone to drop, paste or pick one file in. `accept` is as for `<input accept>`; `onFile(file)` gets the one file that fits (it may return a promise: the zone is busy
+ *  until that is settled, and takes nothing else meanwhile). `disabled` shows the zone and takes nothing (and says so through `onReject`). */
+export function dropZone({ accept, title, hint = '', busyText = '', disabled = false, onFile, onReject = () => {} }) {
+  let busy = false;
+  const heading = h('span', { class: 'drop-title' }, title);
+  const input = h('input', { type: 'file', accept, class: 'sr-only', disabled, onchange: () => { const files = [...input.files]; input.value = ''; take(files); } });
+  const zone = h('label', { class: `drop-zone${disabled ? ' disabled' : ''}` }, icon('upload'), heading, hint ? h('span', { class: 'hint' }, hint) : null, input);
+
+  async function take(files) {
+    if (disabled) { onReject('disabled'); return; }           // (a paste has no zone to aim at: it is answered here, or it would seem to do nothing)
+    if (busy) return;
+    const fitting = files.filter((file) => accepted(file, accept));
+    if (!fitting.length) { onReject(files.length ? 'type' : 'empty'); return; }
+    if (fitting.length > 1) { onReject('many'); return; }
+    busy = true;
+    zone.classList.add('busy');
+    zone.setAttribute('aria-busy', 'true');
+    input.disabled = true;
+    if (busyText) heading.textContent = busyText;
+    try { await onFile(fitting[0]); } finally {
+      busy = false;
+      zone.classList.remove('busy');
+      zone.removeAttribute('aria-busy');
+      input.disabled = disabled;
+      heading.textContent = title;
+    }
+  }
+
+  zone.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = busy || disabled ? 'none' : 'copy';
+    zone.classList.add('over');
+  });
+  zone.addEventListener('dragleave', (e) => { if (!zone.contains(e.relatedTarget)) zone.classList.remove('over'); });
+  zone.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    zone.classList.remove('over', 'ready');
+    take([...e.dataTransfer.files]);
+  });
+  pasteTarget = { zone, take };
+  guardPage();
+  return zone;
 }
 
 export function field(label, input, hint) {

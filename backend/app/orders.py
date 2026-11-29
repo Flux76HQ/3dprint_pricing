@@ -244,6 +244,12 @@ def _with_pdf_flag(conn, order: dict, presented: dict) -> dict:
     return presented
 
 
+def _carrier_label_of(conn, order_id) -> "dict | None":
+    """What the screen needs to know of the carrier's label kept on this order (never its content), or None when there is none."""
+    row = conn.execute("SELECT filename, size_bytes, created_at FROM order_carrier_labels WHERE order_id = %s", (order_id,)).fetchone()
+    return {"filename": row["filename"], "size_bytes": row["size_bytes"], "created_at": row["created_at"].isoformat()} if row else None
+
+
 def _fetch(conn, order_id):
     order = conn.execute("SELECT * FROM orders WHERE id = %s", (order_id,)).fetchone()
     if order is None:
@@ -465,6 +471,7 @@ def get_order(order_id):
     with pool().read() as conn:
         order, lines = _fetch(conn, order_id)
         presented = _with_pdf_flag(conn, order, _present(order, lines, _covers(conn, lines)))
+        presented["carrier_label"] = _carrier_label_of(conn, order["id"])
     return jsonify(presented)
 
 
@@ -588,23 +595,78 @@ def get_invoice(order_id):
 
 # --- the label ----------------------------------------------------------------------------------------------------
 
-@bp.get("/<uuid:order_id>/label")
-def get_label(order_id):
-    """The label of this order as a PDF: a sheet of the chosen template (`?template=<id>`) with one label on it, in place `slot` of the sheet
-    (`?slot=2`, default 1). It says what the order says now and is not kept: unlike an invoice nobody has to find it again as it was."""
+def _label_choice(shared: dict) -> tuple:
+    """(template, slot) the request asks for: `?template=<id>` of a template that exists, and `?slot=2` (default 1)."""
     template_id = request.args.get("template", "").strip().lower()
     try:
         slot = int(request.args.get("slot", "1"))
     except ValueError:
-        slot = 0                                                     # not a place on any sheet: `labels.render` refuses it with the number of places there are
+        slot = 0                                                     # not a place on any sheet: the render refuses it with the number of places there are
+    template = next((t for t in shared.get("label_templates") or [] if t.get("id") == template_id), None)
+    if template is None:
+        raise ApiError(404, "label.err_no_template")
+    return template, slot
+
+
+@bp.get("/<uuid:order_id>/label")
+def get_label(order_id):
+    """The label of this order as a PDF: a sheet of the chosen template (`?template=<id>`) with one label on it, in place `slot` of the sheet
+    (`?slot=2`, default 1). It says what the order says now and is not kept: unlike an invoice nobody has to find it again as it was."""
     with pool().read() as conn:
         order = conn.execute("SELECT * FROM orders WHERE id = %s", (order_id,)).fetchone()
         if order is None:
             raise ApiError(404, "err.order_not_found")
         shared = preferences.shared(conn)
         logo = invoice_logo.load(conn)
-    template = next((t for t in shared.get("label_templates") or [] if t.get("id") == template_id), None)
-    if template is None:
-        raise ApiError(404, "label.err_no_template")
+    template, slot = _label_choice(shared)
     content = labels.render(order, shared.get("business") or {}, logo, template, slot)
     return Response(content, mimetype="application/pdf", headers={"Content-Disposition": f'attachment; filename="Label-{order["number"]}.pdf"'})
+
+
+# --- the carrier's label ------------------------------------------------------------------------------------------
+# The PDF a carrier sends for a parcel (PostNL, through Marktplaats), kept on the order and printed on the same sheets as the order's own label. It belongs
+# to the order, not to the customer. Nothing here changes the order itself (its invoice, its lines, its updated time), so it reports no webhook either.
+
+@bp.put("/<uuid:order_id>/carrier-label")
+def put_carrier_label(order_id):
+    """Keep this PDF (the form field `file`) as the carrier's label of the order, replacing the one there was. It is checked and cut down to its single page
+    first (`labels.carrier_clean`); a file that cannot be used is refused and the old label stays."""
+    upload = request.files.get("file")
+    if upload is None:
+        raise ApiError(400, "files.pick")
+    content = labels.carrier_clean(upload.stream.read(labels.MAX_CARRIER_BYTES + 1))
+    with pool().connection() as conn:
+        if conn.execute("SELECT 1 FROM orders WHERE id = %s", (order_id,)).fetchone() is None:
+            raise ApiError(404, "err.order_not_found")
+        conn.execute("INSERT INTO order_carrier_labels (order_id, filename, content, size_bytes) VALUES (%s, %s, %s, %s) "
+                     "ON CONFLICT (order_id) DO UPDATE SET filename = EXCLUDED.filename, content = EXCLUDED.content, size_bytes = EXCLUDED.size_bytes, created_at = now()",
+                     (order_id, labels.carrier_filename(upload.filename), content, len(content)))
+        carrier = _carrier_label_of(conn, order_id)
+    return jsonify({"carrier_label": carrier})
+
+
+@bp.get("/<uuid:order_id>/carrier-label")
+def get_carrier_label(order_id):
+    """The carrier's label of this order as a PDF ready to print: a sheet of the chosen template (`?template=<id>`) with the label in place `slot`
+    (`?slot=2`, default 1), the same choice as for the order's own label. Only the template's sheet counts."""
+    with pool().read() as conn:
+        order = conn.execute("SELECT * FROM orders WHERE id = %s", (order_id,)).fetchone()
+        if order is None:
+            raise ApiError(404, "err.order_not_found")
+        row = conn.execute("SELECT content FROM order_carrier_labels WHERE order_id = %s", (order_id,)).fetchone()
+        shared = preferences.shared(conn)
+    if row is None:
+        raise ApiError(404, "label.err_carrier_none")
+    template, slot = _label_choice(shared)
+    content = labels.render_carrier(order, shared.get("business") or {}, bytes(row["content"]), template, slot)
+    return Response(content, mimetype="application/pdf", headers={"Content-Disposition": f'attachment; filename="Vervoerderslabel-{order["number"]}.pdf"'})
+
+
+@bp.delete("/<uuid:order_id>/carrier-label")
+def delete_carrier_label(order_id):
+    """Take the carrier's label off the order. An order that has none is not an error: the screen asked for it to be gone, and it is."""
+    with pool().connection() as conn:
+        if conn.execute("SELECT 1 FROM orders WHERE id = %s", (order_id,)).fetchone() is None:
+            raise ApiError(404, "err.order_not_found")
+        conn.execute("DELETE FROM order_carrier_labels WHERE order_id = %s", (order_id,))
+    return jsonify({"ok": True})

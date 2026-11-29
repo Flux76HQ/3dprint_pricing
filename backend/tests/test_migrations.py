@@ -107,7 +107,7 @@ def test_the_orders_table_is_rebuilt_without_losing_an_order_a_line_or_an_invoic
     raw.close()
 
     assert run_migrations(fresh_db) == ["0022_order_status_in_progress.sql", "0023_order_line_model_price.sql", "0024_invoice_imports.sql", "0025_customer_origin.sql",
-                                        "0026_order_status_cancelled.sql"]
+                                        "0026_order_status_cancelled.sql", "0027_order_carrier_labels.sql"]
 
     raw = _raw(fresh_db)
     for table, rows in want.items():
@@ -181,7 +181,9 @@ def test_the_cancelled_status_is_added_without_losing_an_order_a_line_or_an_invo
     with pytest.raises(sqlite3.IntegrityError):                                                        # not possible yet: the migration is what allows it
         raw.execute("UPDATE orders SET status = 'geannuleerd' WHERE id = '22222222-2222-4222-8222-222222222222'")
     raw.rollback()
-    want = {table: raw.execute(f"SELECT * FROM {table} ORDER BY 1, 2").fetchall() for table in ("orders", "order_lines", "invoice_pdfs", "customers")}
+    raw.execute("INSERT INTO order_carrier_labels (order_id, filename, content, size_bytes) VALUES ('11111111-1111-4111-8111-111111111111', 'label.pdf', ?, 4)", (b"%PDF",))
+    raw.commit()                                                                                       # a carrier's label, a child of the order like its lines and its invoice
+    want = {table: raw.execute(f"SELECT * FROM {table} ORDER BY 1, 2").fetchall() for table in ("orders", "order_lines", "invoice_pdfs", "order_carrier_labels", "customers")}
     raw.close()
 
     assert run_migrations(fresh_db) == ["0026_order_status_cancelled.sql"]
@@ -189,7 +191,7 @@ def test_the_cancelled_status_is_added_without_losing_an_order_a_line_or_an_invo
     raw = _raw(fresh_db)
     for table, rows in want.items():
         assert raw.execute(f"SELECT * FROM {table} ORDER BY 1, 2").fetchall() == rows, table          # every column of every row, as it was
-    assert len(want["order_lines"]) == 4 and len(want["invoice_pdfs"]) == 1                            # the children were not cascaded away
+    assert len(want["order_lines"]) == 4 and len(want["invoice_pdfs"]) == 1 and len(want["order_carrier_labels"]) == 1      # the children were not cascaded away
     assert raw.execute("PRAGMA foreign_key_check").fetchall() == []
     assert raw.execute("PRAGMA integrity_check").fetchone() == ("ok",)
     assert {r[1] for r in raw.execute("PRAGMA index_list(orders)")} >= {"orders_order_date_idx", "orders_customer_idx"}

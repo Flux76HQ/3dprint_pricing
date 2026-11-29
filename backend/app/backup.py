@@ -27,7 +27,7 @@ from pathlib import Path
 
 from flask import Blueprint, Response, current_app, g, jsonify, request, send_file
 
-from . import ai_images, bambu_invoice, customers, filament_groups, filament_library, invoice_docs, invoice_logo, invoice_template, listings, orders, packaging_images, preferences, printfile
+from . import ai_images, bambu_invoice, customers, filament_groups, filament_library, invoice_docs, invoice_logo, invoice_template, labels, listings, orders, packaging_images, preferences, printfile
 from .api import BULK_MAX_ROLLS, RESOURCES, _project_fields, _serialise, _validated, stock_changed, validated_preferences
 from .http import ApiError, config, json_body, login_required, pool
 from .i18n import L, Localized, render, request_language
@@ -36,7 +36,7 @@ bp = Blueprint("backup", __name__, url_prefix="/api/backup")
 log = logging.getLogger(__name__)
 
 FORMAT = "printpricing-backup"
-FORMAT_VERSION = 10         # 10: where a customer came from and their Marktplaats links (an older release would lose them); 9: what each Bambu Lab invoice that was read in brought (an older release would lose that record); 8: a model's price on an order line (`base_price`: an older release would price it from the cost and lose it); 7: the groups of rolls; 6: packaging lines on orders (an older release would list them on the invoice); 5: the filament library; 4: parts, accessories and optional order lines; 3: object descriptions, product images and the AI image model; 2: orders, the invoice template and calculation
+FORMAT_VERSION = 11         # 11: the carrier's label kept on an order (an older release would lose it); 10: where a customer came from and their Marktplaats links (an older release would lose them); 9: what each Bambu Lab invoice that was read in brought (an older release would lose that record); 8: a model's price on an order line (`base_price`: an older release would price it from the cost and lose it); 7: the groups of rolls; 6: packaging lines on orders (an older release would list them on the invoice); 5: the filament library; 4: parts, accessories and optional order lines; 3: object descriptions, product images and the AI image model; 2: orders, the invoice template and calculation
                             # numbers. A file of an older version still restores
 MAX_ROWS = 20_000
 MAX_USAGE_ROWS = 200_000                      # what the pictures cost: a row per picture, and there is no limit on writing them, so there is none on reading them that a real file could meet
@@ -126,6 +126,8 @@ def document(conn, user_id, include_files: bool) -> tuple[dict, list]:
     doc["invoice_pdfs"] = [{"order_id": str(r["order_id"]), "invoice_number": r["invoice_number"],
                             "content_b64": base64.b64encode(bytes(r["content"])).decode("ascii")}
                            for r in conn.execute("SELECT order_id, invoice_number, content FROM invoice_pdfs ORDER BY created_at, order_id").fetchall()]
+    doc["order_carrier_labels"] = [{"order_id": str(r["order_id"]), "filename": r["filename"], "content_b64": base64.b64encode(bytes(r["content"])).decode("ascii")}
+                                   for r in conn.execute("SELECT order_id, filename, content FROM order_carrier_labels ORDER BY created_at, order_id").fetchall()]
     try:
         template = invoice_template.load(conn)
     except ApiError:                                             # the file went missing: the rest of the backup is still worth having
@@ -388,6 +390,7 @@ def _parse(doc, archive=None, progress=None) -> dict:
     plan["orders"] = _parse_orders(doc)
     plan["customers"] = _parse_customers(doc, plan["orders"])
     plan["invoice_pdfs"] = _parse_invoice_pdfs(doc.get("invoice_pdfs"), plan["orders"])
+    plan["order_carrier_labels"] = _parse_carrier_labels(doc.get("order_carrier_labels"), plan["orders"])
     plan["template"] = _parse_template(doc.get("invoice_template"))
     plan["logo"] = _parse_logo(doc.get("invoice_logo"))
     return plan
@@ -502,6 +505,34 @@ def _parse_invoice_pdfs(entries, parsed_orders: list) -> list:
         if numbers.get(order_id) and numbers[order_id] == entry.get("invoice_number") and order_id not in seen:
             seen.add(order_id)
             out.append({"order_id": order_id, "invoice_number": numbers[order_id], "content": content})
+    return out
+
+
+def _parse_carrier_labels(entries, parsed_orders: list) -> list:
+    """The carrier's labels that belong to an order of this file; any other one is let go. Each is checked and cut down again by `labels.carrier_clean`, the
+    rule of the upload on the order: a file written by hand is as untrusted as an upload, and a backup never gets a label in that a screen would refuse.
+    A file from before there were labels has none."""
+    if not entries:
+        return []
+    if not isinstance(entries, list):
+        raise _row_error("order_carrier_labels", 1, Localized("backup.bad_row_type"))
+    order_ids = {o["id"] for o in parsed_orders}
+    out, seen = [], set()
+    for n, entry in enumerate(entries, 1):
+        try:
+            if not isinstance(entry, dict):
+                raise Localized("backup.bad_row_type")
+            order_id = _uuid(entry.get("order_id"), "order_carrier_labels")
+            try:
+                content = base64.b64decode(str(entry.get("content_b64", "")), validate=True)
+            except (binascii.Error, ValueError):
+                raise ApiError(400, "label.err_carrier_pdf") from None
+            content = labels.carrier_clean(content)
+        except (ApiError, Localized) as exc:
+            raise _row_error("order_carrier_labels", n, exc) from None
+        if order_id in order_ids and order_id not in seen:
+            seen.add(order_id)
+            out.append({"order_id": order_id, "filename": labels.carrier_filename(entry.get("filename")), "content": content})
     return out
 
 
@@ -1200,6 +1231,9 @@ def _write(plan: dict, archive, user_id, progress=None, job=None) -> None:
             for pdf in plan["invoice_pdfs"]:
                 conn.execute("INSERT INTO invoice_pdfs (order_id, invoice_number, content, size_bytes) VALUES (%s, %s, %s, %s)",
                              (pdf["order_id"], pdf["invoice_number"], pdf["content"], len(pdf["content"])))
+            for kept in plan["order_carrier_labels"]:                # (the old ones went with their orders: `DELETE FROM orders` cascades)
+                conn.execute("INSERT INTO order_carrier_labels (order_id, filename, content, size_bytes) VALUES (%s, %s, %s, %s)",
+                             (kept["order_id"], kept["filename"], kept["content"], len(kept["content"])))
             if plan["template"]:
                 t = plan["template"]
                 invoice_template.replace(conn, filename=t["filename"], kind=t["kind"], content=t["content"], top=t["top"], bottom=t["bottom"])
