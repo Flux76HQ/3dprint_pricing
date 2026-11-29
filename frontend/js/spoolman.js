@@ -115,8 +115,9 @@ export function spoolmanCard(onSynced = () => {}, { configure = false } = {}) {
         const n = plan.spoolman.renamed + plan.rolls.renamed + plan.rolls.ids + plan.library.renamed + plan.library.merged;
         if (!n) { toast([t('spoolman.merge_nothing'), rest].filter(Boolean).join(' ')); return; }
         const summary = [t('spoolman.merge_confirm', count(plan)), plan.rolls.ids ? t('spoolman.merge_ids', { n: plan.rolls.ids }) : null, rest].filter(Boolean).join(' ');
+        const where = { spoolman: t('spoolman.merge_in_spoolman'), rolls: t('spoolman.merge_in_rolls'), library: t('spoolman.merge_in_library') };      // not a computed key: `test_i18n` reads every one
         const list = h('ul', { class: 'merge-list' }, plan.changes.map((c) => h('li', {},
-          `${t(`spoolman.merge_in_${c.where}`)}: ${c.of ? `${c.of} · ` : ''}${c.from} → ${c.to}${c.merged ? ` (${t('spoolman.merge_joined')})` : ''}`)),
+          `${where[c.where]}: ${c.of ? `${c.of} · ` : ''}${c.from} → ${c.to}${c.merged ? ` (${t('spoolman.merge_joined')})` : ''}`)),
         plan.more ? h('li', { class: 'muted' }, t('spoolman.merge_more', { n: plan.more })) : null);
         if (!(await confirmDialog(h('div', { class: 'stack' }, h('p', {}, summary), list), t('spoolman.merge_do')))) return;
         const done = await api('POST', '/api/spoolman/merge-names');
