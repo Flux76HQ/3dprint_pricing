@@ -9,8 +9,8 @@ import { setDirty } from './updates.js';
 import { ROUNDINGS, backLink, confirmDialog, enhanceDialog, eur, field, fill, fmt, h, headAction, icon, numberInput, parseNum, saveBlob, spoolName, toast } from './ui.js';
 
 // The stages of an order, in order. The words come from the language files.
-export const STATUSES = ['nieuw', 'in_behandeling', 'verwerkt', 'verstuurd', 'afgehandeld'];
-const STATUS_KEYS = { nieuw: 'orders.status_nieuw', in_behandeling: 'orders.status_in_behandeling', verwerkt: 'orders.status_verwerkt', verstuurd: 'orders.status_verstuurd', afgehandeld: 'orders.status_afgehandeld' };
+export const STATUSES = ['nieuw', 'in_behandeling', 'verwerkt', 'verstuurd', 'afgehandeld', 'geannuleerd'];
+const STATUS_KEYS = { nieuw: 'orders.status_nieuw', in_behandeling: 'orders.status_in_behandeling', verwerkt: 'orders.status_verwerkt', verstuurd: 'orders.status_verstuurd', afgehandeld: 'orders.status_afgehandeld', geannuleerd: 'orders.status_geannuleerd' };
 const statusLabel = (s) => t(STATUS_KEYS[s]);
 // A date without a time is a day on the calendar, not a moment in UTC: noon keeps it on that day in every time zone.
 const dateFmt = (v) => (v ? formatDate(`${v}T12:00:00`, { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
@@ -259,7 +259,8 @@ function buildEditor(order, navigate, ctx) {
           short ? h('p', { class: 'error' }, t('orders.filament_missing', { short: fmt(k.short_g, 0) })) : null));
     });
     fill(filamentBox,
-      !found.reserving ? h('p', { class: 'hint' }, t('orders.filament_released', { status: statusLabel(state.status).toLowerCase() }))
+      !found.reserving ? h('p', { class: 'hint' }, state.status === 'geannuleerd' ? t('orders.filament_cancelled')
+        : t('orders.filament_released', { status: statusLabel(state.status).toLowerCase() }))
         : found.short ? h('div', { class: 'notice warn', role: 'alert' }, h('strong', {}, t('orders.filament_short_title')))
           : h('p', { class: 'hint', role: 'status' }, t('orders.filament_ok')),
       h('ul', { class: 'filament-list' }, rows),

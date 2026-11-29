@@ -4,7 +4,8 @@ Nothing is stored. What an order reserves is worked out from its lines whenever 
 calculation's filament lines, grams per piece) times the quantity, per kind of filament (`stock.Kinds`). An order reserves while its
 status is in `OPEN` (`nieuw`, `in_behandeling`, `verwerkt`); at `verstuurd` or `afgehandeld` the print is made, the roll in stock (Spoolman, or the booking
 of the calculation) already says so, and the reservation is gone: it lets go by itself when the status changes, the order is deleted or a
-line is taken off, because there is no second record that could be forgotten.
+line is taken off, because there is no second record that could be forgotten. A `geannuleerd` order is not in `OPEN` either: nothing of it
+is printed, so the filament it held is free again at once (and it is not "used", which the screen says differently).
 
 Only a line made from a calculation reserves, and not its optional lines (the calculation's accessories, which repeat the model's
 `project_id`) nor packaging; a line of a calculation that is gone reserves nothing.

@@ -222,7 +222,7 @@ def test_an_order_can_be_edited_and_deleted(owner):
 
 def test_the_status_can_be_set_to_every_stage(owner):
     order = new_order(owner)
-    for status in ("in_behandeling", "verwerkt", "verstuurd", "afgehandeld", "nieuw"):
+    for status in ("in_behandeling", "verwerkt", "verstuurd", "afgehandeld", "geannuleerd", "nieuw"):
         assert owner.patch(f"/api/orders/{order['id']}/status", json={"status": status}, headers=H).get_json()["status"] == status
         assert owner.get(f"/api/orders/{order['id']}").get_json()["status"] == status
 
@@ -237,12 +237,37 @@ def test_an_order_can_be_made_in_progress_and_found_by_that_status(owner):
     assert copy["status"] == "nieuw"                                                          # a copy starts again, whatever the original was
 
 
+def test_an_order_can_be_cancelled_and_found_by_that_status(owner):
+    cancelled = new_order(owner, status="geannuleerd")
+    kept = new_order(owner, status="nieuw")
+    assert cancelled["status"] == "geannuleerd"
+    assert [o["id"] for o in owner.get("/api/orders?status=geannuleerd").get_json()] == [cancelled["id"]]
+    assert owner.patch(f"/api/orders/{kept['id']}/status", json={"status": "geannuleerd"}, headers=H).get_json()["status"] == "geannuleerd"
+    assert {o["id"] for o in owner.get("/api/orders?status=geannuleerd").get_json()} == {cancelled["id"], kept["id"]}
+    assert owner.patch(f"/api/orders/{kept['id']}/status", json={"status": "canceled"}, headers=H).status_code == 400      # only the app's own words are statuses
+    copy = owner.post(f"/api/orders/{cancelled['id']}/duplicate", headers=H).get_json()
+    assert copy["status"] == "nieuw"                                                          # a copy of a cancelled order starts again as a new one
+    assert owner.patch(f"/api/orders/{cancelled['id']}/status", json={"status": "nieuw"}, headers=H).status_code == 200      # and a cancellation can be undone
+
+
+def test_an_invoiced_order_can_be_cancelled_and_keeps_its_invoice(owner):
+    """The invoice number was claimed once and is never reused: cancelling the order does not take the invoice away."""
+    order = new_order(owner)
+    assert post(owner, f"/api/orders/{order['id']}/invoice").status_code == 200
+    assert owner.patch(f"/api/orders/{order['id']}/status", json={"status": "geannuleerd"}, headers=H).status_code == 200
+    saved = owner.get(f"/api/orders/{order['id']}").get_json()
+    assert saved["status"] == "geannuleerd" and saved["invoice_number"] and saved["has_invoice_pdf"] is True
+
+
 def test_the_status_survives_a_backup_and_a_restore(owner):
-    order = new_order(owner, status="in_behandeling")
+    busy = new_order(owner, status="in_behandeling")
+    cancelled = new_order(owner, status="geannuleerd")
     doc = owner.get("/api/backup", headers=H).get_json()
-    owner.delete(f"/api/orders/{order['id']}", headers=H)
+    owner.delete(f"/api/orders/{busy['id']}", headers=H)
+    owner.delete(f"/api/orders/{cancelled['id']}", headers=H)
     assert post(owner, "/api/backup/restore", doc).status_code == 200
-    assert owner.get(f"/api/orders/{order['id']}").get_json()["status"] == "in_behandeling"
+    assert owner.get(f"/api/orders/{busy['id']}").get_json()["status"] == "in_behandeling"
+    assert owner.get(f"/api/orders/{cancelled['id']}").get_json()["status"] == "geannuleerd"
 
 
 # --- the company details ---------------------------------------------------------------------------------------

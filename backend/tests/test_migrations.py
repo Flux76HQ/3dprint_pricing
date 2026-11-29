@@ -106,7 +106,8 @@ def test_the_orders_table_is_rebuilt_without_losing_an_order_a_line_or_an_invoic
     want = {table: raw.execute(select(table)).fetchall() for table in ("orders", "order_lines", "invoice_pdfs", "customers")}
     raw.close()
 
-    assert run_migrations(fresh_db) == ["0022_order_status_in_progress.sql", "0023_order_line_model_price.sql", "0024_invoice_imports.sql", "0025_customer_origin.sql"]
+    assert run_migrations(fresh_db) == ["0022_order_status_in_progress.sql", "0023_order_line_model_price.sql", "0024_invoice_imports.sql", "0025_customer_origin.sql",
+                                        "0026_order_status_cancelled.sql"]
 
     raw = _raw(fresh_db)
     for table, rows in want.items():
@@ -126,7 +127,7 @@ def test_the_rebuilt_orders_table_takes_the_new_status_and_still_refuses_others(
     _orders_with_everything(fresh_db)
     run_migrations(fresh_db)
     raw = _raw(fresh_db)
-    for status in ("nieuw", "in_behandeling", "verwerkt", "verstuurd", "afgehandeld"):
+    for status in ("nieuw", "in_behandeling", "verwerkt", "verstuurd", "afgehandeld", "geannuleerd"):
         assert raw.execute("UPDATE orders SET status = ? WHERE id = '22222222-2222-4222-8222-222222222222'", (status,)).rowcount == 1
     with pytest.raises(sqlite3.IntegrityError):
         raw.execute("UPDATE orders SET status = 'onbekend' WHERE id = '22222222-2222-4222-8222-222222222222'")
@@ -162,4 +163,41 @@ def test_a_rebuilding_migration_that_breaks_a_foreign_key_is_rolled_back_whole(f
     raw = _raw(fresh_db)
     assert raw.execute("SELECT name FROM sqlite_master WHERE name = 'kid'").fetchone() is None
     assert raw.execute("SELECT 1 FROM schema_migrations WHERE filename = '0023_orphan.sql'").fetchone() is None
+    raw.close()
+
+
+def _before_cancelled(tmp_path):
+    """A folder with every migration but the last one that rebuilt `orders` for a status: 0026, "geannuleerd"."""
+    work = tmp_path / "migrations-before-cancelled"
+    shutil.copytree(MIGRATIONS_DIR, work, ignore=shutil.ignore_patterns("__pycache__"))
+    (work / "0026_order_status_cancelled.sql").unlink()
+    return work
+
+
+def test_the_cancelled_status_is_added_without_losing_an_order_a_line_or_an_invoice(fresh_db, tmp_path):
+    run_migrations(fresh_db, _before_cancelled(tmp_path))
+    _orders_with_everything(fresh_db)
+    raw = _raw(fresh_db)
+    with pytest.raises(sqlite3.IntegrityError):                                                        # not possible yet: the migration is what allows it
+        raw.execute("UPDATE orders SET status = 'geannuleerd' WHERE id = '22222222-2222-4222-8222-222222222222'")
+    raw.rollback()
+    want = {table: raw.execute(f"SELECT * FROM {table} ORDER BY 1, 2").fetchall() for table in ("orders", "order_lines", "invoice_pdfs", "customers")}
+    raw.close()
+
+    assert run_migrations(fresh_db) == ["0026_order_status_cancelled.sql"]
+
+    raw = _raw(fresh_db)
+    for table, rows in want.items():
+        assert raw.execute(f"SELECT * FROM {table} ORDER BY 1, 2").fetchall() == rows, table          # every column of every row, as it was
+    assert len(want["order_lines"]) == 4 and len(want["invoice_pdfs"]) == 1                            # the children were not cascaded away
+    assert raw.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert raw.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    assert {r[1] for r in raw.execute("PRAGMA index_list(orders)")} >= {"orders_order_date_idx", "orders_customer_idx"}
+    assert raw.execute("SELECT name FROM sqlite_master WHERE name = 'orders_new'").fetchone() is None
+
+    for oid in ("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"):   # the invoiced order too: it is cancelled, not removed
+        assert raw.execute("UPDATE orders SET status = 'geannuleerd' WHERE id = ?", (oid,)).rowcount == 1
+    with pytest.raises(sqlite3.IntegrityError):
+        raw.execute("UPDATE orders SET status = 'onbekend' WHERE id = '22222222-2222-4222-8222-222222222222'")
+    assert raw.execute("SELECT count(*) FROM order_lines").fetchone() == (4,) and raw.execute("SELECT count(*) FROM invoice_pdfs").fetchone() == (1,)
     raw.close()
