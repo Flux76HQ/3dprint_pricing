@@ -240,6 +240,12 @@ textarea { resize: vertical; }
 .roll-count input { text-align: center; }
 .check { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
 .check input { width: 22px; height: 22px; accent-color: var(--accent); }
+.pick-roll { flex: 1 1 100%; min-width: 0; }
+.pick-list { display: grid; gap: 2px; border: 0; margin: 0; padding: 0; min-width: 0; }
+.pick-list > legend { padding: 0; margin-bottom: 4px; font-size: .82rem; font-weight: 600; color: var(--text-muted); }
+.check.pick { align-items: flex-start; padding: 6px 0; }
+.check.pick input { flex: none; margin-top: 2px; }
+.check.pick p { margin: 0; overflow-wrap: anywhere; }
 output.cost { font-weight: 650; font-variant-numeric: tabular-nums; min-height: 44px; display: flex; align-items: center; }
 
 /* Calculation editor */
@@ -542,6 +548,9 @@ select.status { width: auto; min-height: 44px; }
 .picker { display: grid; gap: 8px; max-height: 50vh; overflow-y: auto; margin: 12px 0; }
 .picker-item { width: 100%; justify-content: flex-start; text-align: left; gap: 10px; }
 .picker-item .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* A model's cover next to its line in an order and in the list to choose from: smaller than in the list of models, so a line stays one line tall. */
+.input-row .cover-thumb, .picker-item .cover-thumb { width: 44px; height: 44px; }
+.cover-open { flex: none; display: inline-flex; padding: 0; border: 0; background: none; border-radius: var(--radius-sm); cursor: zoom-in; }
 .summary h3 { margin: 8px 0 0; font-size: .95rem; }
 details > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 600; }
 code { overflow-wrap: anywhere; white-space: normal; }
@@ -592,6 +601,12 @@ code { overflow-wrap: anywhere; white-space: normal; }
 
 /* AI product images: the cover in the list, the photo and the made pictures in a calculation */
 .cover-thumb { flex: none; width: 56px; height: 56px; object-fit: cover; border-radius: var(--radius-sm); border: 1px solid var(--rand); background: #fff; }
+/* In a tile the cover is twice as wide as elsewhere, and as high, so that the picture is not cropped any further. `THUMB_EDGE` (ai_images.py) is 3 times this. */
+.item-head .cover-thumb { width: 112px; height: 112px; }
+/* The cover at the top of a model's screen: the whole picture, never cropped, in a box of a fixed height so that the form below does not move when it loads. */
+.model-cover { display: flex; justify-content: center; padding: 8px; }
+.model-cover img { display: block; width: 100%; height: 240px; object-fit: contain; border-radius: var(--radius-sm); }
+@media (max-width: 600px) { .model-cover img { height: 180px; } }
 .ai-source { max-width: 220px; max-height: 220px; object-fit: contain; border-radius: var(--radius-sm); border: 1px solid var(--rand); background: #fff; }
 /* The actions of a picture, as icons: one size, room for a finger; the star of the cover is filled and in the accent colour. */
 .ai-tools { gap: 6px; }
@@ -778,6 +793,8 @@ dialog.sheet.ai-pick-sheet { width: min(calc(100vw - 24px), 780px); }
 .filament-row > div { min-width: 0; flex: 1; }
 .filament-row p { margin: 2px 0 0; }
 .filament-row.short strong { color: var(--danger); }
+/* In the list of orders: the label for an open order that is short of filament, with which filament and how much next to it. */
+.filament-flag { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; font-size: .8rem; }
 /* The search field above both parts of the filament page: a magnifier inside the field, the camera next to it. */
 .search-bar { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
 .search-field { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
@@ -793,9 +810,9 @@ dialog.sheet.ai-pick-sheet { width: min(calc(100vw - 24px), 780px); }
 
 /* Polish layer: calmer surfaces, clearer hierarchy, finished form controls. Everything comes from the tokens above, so it follows the
    accent colour and both themes. Kept at the end of the file so that it overrides earlier rules without reflowing them. */
-:root { --st-new: #5b6178; --st-busy: #9a5b00; --st-sent: #0b64b8; --st-done: var(--ok); --lijn-strong: rgba(26, 28, 40, .16); --ease: cubic-bezier(.2, .7, .2, 1); }
-:root[data-theme="dark"] { --st-new: #aab0c8; --st-busy: #f5b84a; --st-sent: #7cc0ff; --lijn-strong: rgba(255, 255, 255, .14); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --st-new: #aab0c8; --st-busy: #f5b84a; --st-sent: #7cc0ff; --lijn-strong: rgba(255, 255, 255, .14); } }
+:root { --st-new: #5b6178; --st-work: #0a7a74; --st-busy: #9a5b00; --st-sent: #0b64b8; --st-done: var(--ok); --lijn-strong: rgba(26, 28, 40, .16); --ease: cubic-bezier(.2, .7, .2, 1); }
+:root[data-theme="dark"] { --st-new: #aab0c8; --st-work: #5fd1c9; --st-busy: #f5b84a; --st-sent: #7cc0ff; --lijn-strong: rgba(255, 255, 255, .14); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --st-new: #aab0c8; --st-work: #5fd1c9; --st-busy: #f5b84a; --st-sent: #7cc0ff; --lijn-strong: rgba(255, 255, 255, .14); } }
 
 body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 h1, h2, h3 { text-wrap: balance; letter-spacing: -.012em; }
@@ -825,9 +842,11 @@ h1, h2 { font-weight: 700; }
 .badge.muted { background: var(--lijn); color: var(--text-muted); }
 select.status { --st: var(--st-new); font-weight: 650; padding-left: 32px; border-color: color-mix(in srgb, var(--st) 55%, var(--rand));
   background-color: color-mix(in srgb, var(--st) 11%, var(--surface-field)); }
+select.status[data-status="in_behandeling"] { --st: var(--st-work); }
 select.status[data-status="verwerkt"] { --st: var(--st-busy); }
 select.status[data-status="verstuurd"] { --st: var(--st-sent); }
 select.status[data-status="afgehandeld"] { --st: var(--st-done); }
+select.status[data-status="geannuleerd"] { --st: var(--danger); }
 
 /* Buttons */
 .btn { font-weight: 600; letter-spacing: .005em; transition: background-color .15s var(--ease), border-color .15s var(--ease), box-shadow .15s var(--ease), transform .1s var(--ease); }
@@ -1101,7 +1120,28 @@ a.cell-title:hover { color: var(--accent); text-decoration: underline; text-unde
 .link-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--lijn-strong); border-radius: 99px; font-size: .78rem; font-weight: 600;
   color: var(--text); text-decoration: none; white-space: nowrap; transition: border-color .15s var(--ease), color .15s var(--ease); }
 .link-chip:hover { border-color: var(--accent); color: var(--accent); }
-.link-chip .icon { width: 12px; height: 12px; }
+.link-chip .icon { width: 14px; height: 14px; flex: none; }
+.origin-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.item > .link-chips { margin-top: 2px; }
+/* A link as a button that opens in a new tab: the icon of its kind and its name (`links.js`). In an editor its row also has the icons for editing and removing it behind it; while it
+   is edited the row shows the fields instead (`.link-edit`, or `.line.weblink` where the fields of a model's link are). */
+.link-btn { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; min-height: var(--control-sm); padding: 4px 14px 4px 10px; border: 1px solid var(--lijn-strong);
+  border-radius: 10px; background: var(--surface-solid); color: var(--text); font-weight: 600; text-decoration: none;
+  transition: border-color .15s var(--ease), color .15s var(--ease), background-color .15s var(--ease); }
+.link-btn:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-subtle); }
+.link-btn .icon { width: 20px; height: 20px; flex: none; }
+.link-btn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link-row { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 4px 0; }
+.link-row > .link-btn { flex: 0 1 auto; }
+.link-edit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: end; }
+.link-edit > .hint.error, .line.weblink > .hint.error { grid-column: 1 / -1; color: var(--danger); }
+input[aria-invalid="true"] { border-color: var(--danger); }
+/* A tile of a model opens the model by its name, whose link covers the whole tile (`.stretched`), so that the links in the tile can be links too: they stand above that cover. */
+.link-card { position: relative; }
+.link-card .stretched::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius); }
+.link-card:has(.stretched:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
+.link-card .stretched:focus-visible { outline: none; }
+.tile-links { position: relative; z-index: 1; }
 
 /* The menu: grouped by what the pages are for, folded away from its top, with the theme and the language in one row and signing out apart. */
 .flag-btn { min-width: var(--control); min-height: var(--control); border-radius: 10px; }
@@ -1160,7 +1200,7 @@ a.cell-title:hover { color: var(--accent); text-decoration: underline; text-unde
   .line.print.energy { grid-template-columns: 4.5rem 5rem minmax(0, 1fr) 5.5rem 4.75rem auto; }
   .line.filament > :first-child, .line.parts.pack > :first-child, .line.print.energy > :first-child { grid-column: 1 / -1; }
   .line.weblink { grid-template-columns: 9.5rem minmax(0, 1.6fr) minmax(0, 1fr) auto; }
-  .lines > .line.weblink:not(:first-child) .field > label, .lines > .line.print:not(.energy):not(:first-child) .field > label,
+  .lines > .line.print:not(.energy):not(:first-child) .field > label,
   .lines > .line.print:not(.energy):not(:first-child) .field > .lbl {
     position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   .line.weblink, .line.print:not(.energy) { padding: 6px 0; }
@@ -1239,3 +1279,18 @@ input.mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .
 .photo.pick:hover:not(:disabled) { border-color: var(--accent); }
 .photo.pick.picked { opacity: .45; cursor: default; }
 .hint.error { color: var(--danger); font-weight: 500; }
+
+/* A place to drop, paste or pick a file (`dropZone` in ui.js): a label round a native file input, so a click and the keyboard work as they do on any file button. */
+.drop-zone { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 16px 12px; text-align: center; cursor: pointer; color: var(--text);
+  border: 2px dashed var(--rand); border-radius: var(--radius-sm); background: var(--surface-field); transition: border-color .15s var(--ease), background-color .15s var(--ease); }
+.drop-zone > .icon { width: 28px; height: 28px; color: var(--text-muted); }
+.drop-title { font-weight: 600; }
+.drop-zone .hint { max-width: 34ch; }
+.drop-zone:hover:not(.disabled):not(.busy), .drop-zone.ready:not(.disabled) { border-color: var(--accent); }
+.drop-zone.over:not(.disabled) { border-style: solid; border-color: var(--accent); background: var(--accent-subtle); }
+.drop-zone:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+.drop-zone.disabled { cursor: not-allowed; opacity: .6; }
+.drop-zone.busy { cursor: progress; opacity: .7; }
+@media (prefers-reduced-motion: reduce) { .drop-zone { transition: none; } }
+.carrier h4 { margin: 8px 0 0; font-size: .95rem; }
+.carrier .row.between > p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
