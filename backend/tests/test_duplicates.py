@@ -311,7 +311,8 @@ def test_copying_and_giving_away_need_a_session(client):
 def test_the_screens_are_wired_to_the_copies_the_filter_and_the_choosing_of_orders():
     """There is no browser in the tests, so the wiring is checked in the sources (the behaviour itself was checked in Chromium, on a desktop and on a phone): the copy of a
     calculation asks for the pictures of its original, an order and a customer have a *Dupliceren* that asks the server and refuses unsaved changes, the orders can be
-    filtered on customer (also by address), and they can be chosen, but never one with an invoice, and given to another customer through the one route that does it."""
+    filtered on customer (also by address), and they can be chosen (any of them: their labels are printed in one go), and given to another customer through the one route that
+    does it, which holds back when one with an invoice is among them."""
     from pathlib import Path
     front = Path(__file__).resolve().parents[2] / "frontend" / "js"
     projects, orders, customers, listview, main = ((front / f).read_text() for f in ("projects.js", "orders.js", "customers.js", "listview.js", "main.js"))
@@ -319,7 +320,8 @@ def test_the_screens_are_wired_to_the_copies_the_filter_and_the_choosing_of_orde
     assert "`/api/orders/${state.id}/duplicate`" in orders and "if (dirty) { toast(t('orders.duplicate_save_first')" in orders
     assert "`/api/customers/${customer.id}/duplicate`" in customers and "if (dirty) { toast(t('customers.duplicate_save_first')" in customers
     assert "filters: [{ key: 'customer'" in orders and "value: (o) => o.customer_id" in orders
-    assert "select: { id: (o) => o.id, can: (o) => !o.invoice_number" in orders and "'/api/orders/assign-customer'" in orders and "order_ids: rows.map((o) => o.id)" in orders
-    assert "orderListView({ customer: extra })" in main and "`#/bestellingen/klant/${c.id}`" in customers and "view.setFilter('customer', customer)" in orders
+    assert "can: (o) => !o.invoice_number, cannot: t('orders.locked_by_invoice'), run: (rows) => assignDialog(rows)" in orders and "select: { id: (o) => o.id, label:" in orders      # only the giving away is held back
+    assert "'/api/orders/assign-customer'" in orders and "order_ids: rows.map((o) => o.id)" in orders
+    assert "orderListView({ customer: extra, ctx:" in main and "`#/bestellingen/klant/${c.id}`" in customers and "view.setFilter('customer', customer)" in orders
     assert "const choosable = shown.filter(canChoose)" in listview and "chosen.delete(id)" in listview and "!canChoose(row)" in listview     # what is not shown or not allowed is not chosen
     assert "customerPicker(" in orders and orders.count("customerPicker(") == 2                      # the order's own picker and the assigning one share the list

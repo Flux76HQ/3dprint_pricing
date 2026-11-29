@@ -754,6 +754,26 @@ dialog.sheet.ai-pick-sheet { width: min(calc(100vw - 24px), 780px); }
 .label-fields { display: flex; flex-wrap: wrap; gap: 2px 20px; border: 0; margin: 0; padding: 0; min-width: 0; }
 .label-fields > legend { padding: 0; margin-bottom: 4px; font-size: .82rem; font-weight: 600; color: var(--text-muted); }
 .label-fields > .hint { flex-basis: 100%; margin: 2px 0 0; }
+/* The pop-up for the labels of several orders (`order-labels.js`): the choices on one row, then the orders (each with the sheet and place it gets) and the sheets as they will be
+   printed, side by side where there is room and under one another on a phone. A sheet is a white page, in either theme: it is paper. */
+dialog.sheet.labels-dialog { width: min(calc(100vw - 24px), 1040px); }
+.labels-controls { display: flex; flex-wrap: wrap; gap: 12px; }
+.labels-controls > .field { flex: 1 1 14rem; }
+.labels-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+@media (min-width: 780px) { .labels-columns { grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); align-items: start; } }
+.labels-column h3 { margin: 0 0 8px; font-size: .95rem; }
+.labels-orders { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 60vh; overflow-y: auto; overscroll-behavior: contain; }
+.labels-order { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border: 1px solid var(--rand); border-radius: var(--radius-sm); background: var(--surface-field); }
+.labels-order-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.labels-order-text .muted { font-size: .85rem; }
+.labels-order-place { font-size: .8rem; font-weight: 600; color: var(--accent); }
+@media (max-width: 779px) { .labels-orders { max-height: 34vh; } }                                    /* on a phone the sheets are under the orders: keep them in reach */
+.labels-preview { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 14px; margin-bottom: 10px; }
+.labels-preview[aria-busy="true"] { opacity: .6; }
+.labels-sheet { margin: 0; display: grid; gap: 4px; }
+.labels-sheet img { display: block; width: 100%; height: auto; border: 1px solid var(--lijn-strong); border-radius: 4px; background: #fff; box-shadow: 0 6px 18px -10px rgba(0, 0, 0, .45); }
+.labels-sheet figcaption { margin: 0; text-align: center; }
+.bulk-note { flex-basis: 100%; margin: 0; font-size: .85rem; }
 
 /* Filament: the stock as tiles (two side by side on a phone, more when there is room) and the roll icon */
 .item-head .grow { flex: 1; min-width: 0; }

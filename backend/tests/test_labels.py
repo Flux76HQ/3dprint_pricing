@@ -1,6 +1,8 @@
 """Order labels: the sheets and layouts that can be chosen, the templates an administrator makes of them, and the PDF of one order's label."""
 import io
 import re
+import uuid
+from datetime import date
 from itertools import combinations
 
 import pytest
@@ -30,14 +32,14 @@ def label(owner, order, template, slot=None, **headers):
     return owner.get(f"/api/orders/{order['id']}/label?{query}", headers=headers)
 
 
-def texts(pdf: bytes) -> list:
-    """[(x, y, text)] of everything written on the first page, in points from the bottom left corner."""
+def texts(pdf: bytes, page: int = 0) -> list:
+    """[(x, y, text)] of everything written on a page (the first unless told otherwise), in points from the bottom left corner."""
     found = []
 
     def visit(text, cm, tm, _font, _size):
         if text.strip():
             found.append((tm[4] * cm[0] + tm[5] * cm[2] + cm[4], tm[4] * cm[1] + tm[5] * cm[3] + cm[5], text.strip()))
-    PdfReader(io.BytesIO(pdf)).pages[0].extract_text(visitor_text=visit)
+    PdfReader(io.BytesIO(pdf)).pages[page].extract_text(visitor_text=visit)
     return found
 
 
@@ -295,6 +297,266 @@ def test_a_new_sheet_and_a_new_layout_are_one_entry_each(owner, monkeypatch):
         assert [f["id"] for f in options["formats"]] == ["a4_2xa5", "a4_4xa6"] and options["formats"][1]["slots"][2]["name"] == "Linksonder"
     finally:
         labels.LAYOUTS.pop("alleen_naam", None)
+
+
+# --- several labels at once ----------------------------------------------------------------------------------------
+
+LABELS, PREVIEW = "/api/orders/labels", "/api/orders/labels/preview"
+SHEET = labels.FORMATS["a4_2xa5"]
+
+
+def three(owner):
+    """Three orders for three customers: Anna, Bram and Cees."""
+    return [new_order(owner, customer_name=name, address=f"{name.split()[0]}weg 1", city=name.split()[1], subject=f"Bestelling van {name.split()[0]}")
+            for name in ("Anna Aalst", "Bram Breda", "Cees Culemborg")]
+
+
+def several(owner, orders, template, slot=None, path=LABELS, **body):
+    """Ask for the labels (or their preview) of these orders, in this order."""
+    payload = {"order_ids": [o["id"] for o in orders], "template": template["id"], **({"slot": slot} if slot is not None else {}), **body}
+    return owner.post(path, json=payload, headers={**H, "X-Lang": "en"})
+
+
+def written(pdf: bytes, page: int, upper: bool) -> str:
+    """Everything written on the upper or the lower half of this page of the PDF."""
+    half = A4[1] / 2
+    return " ".join(text for _, y, text in texts(pdf, page) if (y > half) == upper)
+
+
+def dark(png: bytes, upper=None) -> int:
+    """How many dark pixels a picture has, on the whole picture or only on its upper or lower half."""
+    from PIL import Image
+    image = Image.open(io.BytesIO(png)).convert("L")
+    if upper is not None:
+        half = image.height // 2
+        image = image.crop((0, 0, image.width, half) if upper else (0, half, image.width, image.height))
+    return image.point(lambda v: 255 if v < 128 else 0).histogram()[255]
+
+
+def test_the_labels_of_a_batch_go_in_the_places_of_the_sheet_and_on_to_a_new_sheet():
+    four = labels.Sheet("a4_4xa6", (210, 297), ((0, 0, 105, 148.5), (105, 0, 105, 148.5), (0, 148.5, 105, 148.5), (105, 148.5, 105, 148.5)))
+    assert labels.plan(1, SHEET, 1) == [(0, 1)]
+    assert labels.plan(3, SHEET, 1) == [(0, 1), (0, 2), (1, 1)]
+    assert labels.plan(3, SHEET, 2) == [(0, 2), (1, 1), (1, 2)]                          # place 1 of the first sheet stays free
+    assert labels.plan(5, four, 3) == [(0, 3), (0, 4), (1, 1), (1, 2), (1, 3)]
+    assert labels.plan(0, SHEET, 1) == []
+
+
+def test_several_labels_are_one_pdf_with_every_order_in_a_place_of_its_own_in_the_order_asked_for(owner):
+    business(owner)
+    (template,) = templates(owner)
+    anna, bram, cees = three(owner)
+    res = several(owner, [cees, anna, bram], template)
+    assert res.status_code == 200 and res.mimetype == "application/pdf" and res.data.startswith(b"%PDF")
+    assert res.headers["Content-Disposition"] == f'attachment; filename="Labels-{date.today().isoformat()}.pdf"'
+    reader = PdfReader(io.BytesIO(res.data))
+    assert len(reader.pages) == 2 and all(abs(float(p.mediabox.width) - A4[0]) < 0.5 and abs(float(p.mediabox.height) - A4[1]) < 0.5 for p in reader.pages)
+    assert "Cees Culemborg" in written(res.data, 0, upper=True) and "Anna Aalst" in written(res.data, 0, upper=False)
+    assert "Bram Breda" in written(res.data, 1, upper=True) and written(res.data, 1, upper=False) == ""            # the last place stays empty
+    assert reader.metadata.title == "Labels van 3 bestellingen"                                              # in the language of the invoice
+
+
+def test_the_first_label_goes_in_the_place_asked_for_so_a_half_used_sheet_is_used_up(owner):
+    business(owner)
+    (template,) = templates(owner)
+    anna, bram, _ = three(owner)
+    pdf = several(owner, [anna, bram], template, slot=2).data
+    assert len(PdfReader(io.BytesIO(pdf)).pages) == 2
+    assert written(pdf, 0, upper=True) == "" and "Anna Aalst" in written(pdf, 0, upper=False)                      # the top place of the first sheet is still free
+    assert "Bram Breda" in written(pdf, 1, upper=True)
+
+
+def test_every_label_of_a_batch_is_made_by_the_template_that_was_picked(owner):
+    business(owner)
+    with_sender, without_sender = templates(owner, TEMPLATE, {**TEMPLATE, "name": "Zonder afzender", "fields": {"sender": False}})
+    orders = three(owner)
+    everything_on = [t for page in range(2) for _, _, t in texts(several(owner, orders, with_sender).data, page)]
+    assert " ".join(everything_on).count("Flux76 Prints") == 3                                                      # the sender is on every label
+    pdf = several(owner, orders, without_sender).data
+    assert "Flux76 Prints" not in " ".join(t for page in range(2) for _, _, t in texts(pdf, page))
+    assert all(name in " ".join(t for page in range(2) for _, _, t in texts(pdf, page)) for name in ("Anna Aalst", "Bram Breda", "Cees Culemborg"))
+
+
+def test_a_batch_of_one_is_the_label_of_that_order(owner):
+    business(owner)
+    (template,) = templates(owner)
+    order = new_order(owner)
+    single = label(owner, order, template, 2).data
+    batch = several(owner, [order], template, slot=2).data
+    assert texts(single) == texts(batch)
+    assert PdfReader(io.BytesIO(batch)).metadata.title == f"Label bestelling {order['number']}" == PdfReader(io.BytesIO(single)).metadata.title
+
+
+def test_an_order_named_twice_gets_one_label_and_an_order_with_an_invoice_gets_one_too(owner):
+    business(owner)
+    (template,) = templates(owner)
+    anna, bram, _ = three(owner)
+    assert post(owner, f"/api/orders/{anna['id']}/invoice").status_code == 200
+    pdf = several(owner, [anna, bram, anna], template).data
+    reader = PdfReader(io.BytesIO(pdf))
+    assert len(reader.pages) == 1 and "Anna Aalst" in written(pdf, 0, upper=True) and "Bram Breda" in written(pdf, 0, upper=False)
+
+
+def test_the_most_orders_that_are_allowed_make_one_pdf_and_one_preview(owner):
+    business(owner)
+    (template,) = templates(owner)
+    customer_id = new_order(owner)["customer_id"]
+    orders = [new_order(owner, customer_id=customer_id) for _ in range(labels.MAX_LABELS)]
+    pdf = several(owner, orders, template).data
+    sheets = labels.MAX_LABELS // 2
+    assert len(PdfReader(io.BytesIO(pdf)).pages) == sheets
+    seen = []
+    for offset in range(0, sheets, labels.PREVIEW_SHEETS):                                                         # the preview comes in parts, which together are every sheet
+        res = several(owner, orders, template, path=PREVIEW, offset=offset)
+        assert res.get_json()["sheets"] == sheets and res.get_json()["labels"] == labels.MAX_LABELS
+        seen += pictures(res)
+    assert len(seen) == sheets and len(set(seen)) == sheets                                                        # every sheet is its own: each order has a number of its own on its label
+
+
+@pytest.mark.parametrize("path", [LABELS, PREVIEW])
+def test_the_routes_for_several_labels_need_a_session(client, path):
+    assert client.post(path, json={"order_ids": ["11111111-1111-4111-8111-111111111111"], "template": "x"}, headers=H).status_code == 401
+
+
+@pytest.mark.parametrize("path", [LABELS, PREVIEW])
+@pytest.mark.parametrize("ids", [None, [], "x", 7, ["niet-een-id"], [None], [str(uuid.uuid4()) for _ in range(labels.MAX_LABELS + 1)]])
+def test_a_request_without_orders_or_with_too_many_is_refused_with_how_many_are_allowed(owner, path, ids):
+    (template,) = templates(owner)
+    res = owner.post(path, json={"order_ids": ids, "template": template["id"]}, headers={**H, "X-Lang": "en"})
+    assert res.status_code == 400 and res.get_json()["error"] == f"Choose 1 to {labels.MAX_LABELS} orders for the labels."
+
+
+@pytest.mark.parametrize("offset", [-1, "x", 1.5, True, None])
+def test_a_preview_that_starts_nowhere_is_refused(owner, offset):
+    (template,) = templates(owner)
+    order = new_order(owner)
+    res = several(owner, [order], template, path=PREVIEW, offset=offset)
+    assert res.status_code == 400 and res.get_json()["error"] == "Invalid starting point for the label preview."
+
+
+def test_a_preview_beyond_the_last_sheet_is_empty_and_says_how_many_sheets_there_are(owner):
+    (template,) = templates(owner)
+    orders = three(owner)
+    res = several(owner, orders, template, path=PREVIEW, offset=5)
+    assert res.status_code == 200 and res.get_json() | {"places": None} == {"labels": 3, "sheets": 2, "offset": 5, "pages": [], "places": None}
+    (second,) = pictures(several(owner, orders, template, path=PREVIEW, offset=1))                                  # the part from the second sheet on
+    assert second == pictures(several(owner, orders, template, path=PREVIEW))[1]
+
+
+@pytest.mark.parametrize("path", [LABELS, PREVIEW])
+@pytest.mark.parametrize("slot", [0, 3, -1, "x", 1.5, True, None])
+def test_a_first_place_that_is_not_on_the_sheet_is_refused_with_the_number_of_places(owner, path, slot):
+    (template,) = templates(owner)
+    order = new_order(owner)
+    res = owner.post(path, json={"order_ids": [order["id"]], "template": template["id"], "slot": slot}, headers={**H, "X-Lang": "en"})
+    assert res.status_code == 400 and res.get_json()["error"] == "That position is not on the sheet: choose a position from 1 to 2."
+
+
+@pytest.mark.parametrize("path", [LABELS, PREVIEW])
+def test_an_unknown_order_or_template_is_not_found_and_one_missing_order_stops_the_whole_batch(owner, path):
+    (template,) = templates(owner)
+    anna, bram, _ = three(owner)
+    missing = {"id": "11111111-1111-4111-8111-111111111111"}
+    assert several(owner, [anna, missing, bram], template, path=path).status_code == 404
+    assert several(owner, [anna, bram], {"id": "11111111-1111-4111-8111-111111111111"}, path=path).status_code == 404
+    assert several(owner, [anna, bram], {"id": "niet-een-id"}, path=path).status_code == 404
+    assert owner.post(path, json={"order_ids": [anna["id"]]}, headers=H).status_code == 404                           # no template named
+    assert several(owner, [anna, bram], {"id": template["id"].upper()}, path=path).status_code == 200                # the id is the same however it is written
+    assert several(owner, [{"id": anna["id"].upper()}], template, path=path).status_code == 200
+
+
+def test_the_batch_says_what_the_orders_say_now_and_keeps_nothing(owner):
+    business(owner)
+    (template,) = templates(owner)
+    order = new_order(owner, subject="Eerst")
+    assert "Eerst" in " ".join(t for _, _, t in texts(several(owner, [order], template).data))
+    owner.put(f"/api/orders/{order['id']}", json={**order, "subject": "Daarna"}, headers=H)
+    now = " ".join(t for _, _, t in texts(several(owner, [order], template).data))
+    assert "Daarna" in now and "Eerst" not in now
+    assert owner.get(f"/api/orders/{order['id']}", headers=H).get_json()["invoice_number"] is None                  # a label gives the order no number
+
+
+# --- the preview -----------------------------------------------------------------------------------------------
+
+def pictures(res) -> list:
+    """The sheets of a preview as PNG bytes, after checking the answer."""
+    import base64
+    assert res.status_code == 200, res.get_json()
+    answer = res.get_json()
+    assert len(answer["pages"]) == max(min(labels.PREVIEW_SHEETS, answer["sheets"] - answer["offset"]), 0)               # a part of the batch, never more than a part
+    pngs = [base64.b64decode(page, validate=True) for page in answer["pages"]]
+    assert all(png.startswith(b"\x89PNG\r\n\x1a\n") for png in pngs)
+    return pngs
+
+
+@pytest.mark.parametrize("count,slot,sheets", [(1, 1, 1), (2, 1, 1), (3, 1, 2), (2, 2, 2), (3, 2, 2), (4, 2, 3)])
+def test_the_preview_has_a_picture_for_every_sheet_that_is_printed(owner, count, slot, sheets):
+    business(owner)
+    (template,) = templates(owner)
+    orders = (three(owner) + three(owner))[:count]
+    res = several(owner, orders, template, slot=slot, path=PREVIEW)
+    pngs = pictures(res)
+    assert res.get_json()["labels"] == count and len(pngs) == sheets
+    printed = several(owner, orders, template, slot=slot).data
+    assert len(PdfReader(io.BytesIO(printed)).pages) == sheets                                                      # the preview and the PDF are the same sheets
+
+
+def test_a_picture_of_the_preview_is_an_a4_sheet_with_the_labels_on_it(owner):
+    from PIL import Image
+    business(owner)
+    (template,) = templates(owner)
+    first, second = pictures(several(owner, three(owner), template, path=PREVIEW))
+    for png in (first, second):
+        width, height = Image.open(io.BytesIO(png)).size
+        assert abs(width / height - 210 / 297) < 0.01 and width >= 600                                              # big enough to read the small print
+    assert dark(first, upper=True) > 500 and dark(first, upper=False) > 500                                         # a label in each place of the first sheet
+    assert dark(second, upper=True) > 500 and dark(second, upper=False) == 0                                        # the last place is empty
+
+
+def test_the_preview_outlines_the_places_of_the_sheet_and_the_pdf_that_is_printed_does_not(owner):
+    from PIL import Image
+    business(owner)
+    (template,) = templates(owner)
+    order = new_order(owner)
+    (png,) = pictures(several(owner, [order], template, slot=2, path=PREVIEW))
+    image = Image.open(io.BytesIO(png)).convert("L")
+    upper = image.crop((0, 0, image.width, image.height // 2))
+    low, _ = upper.getextrema()
+    assert 150 <= low < 255 and dark(png, upper=True) == 0                                                          # the free place shows a faint outline, no label
+    def contents(pdf):
+        return PdfReader(io.BytesIO(pdf)).pages[0].get_contents().get_data()
+    assert b"[3 3]" in contents(labels.render_many([order], {}, None, template, 2, guides=True))
+    assert b"[3 3]" not in contents(several(owner, [order], template, slot=2).data)
+
+
+@pytest.mark.parametrize("slot,expected", [(1, [(1, 1), (1, 2), (2, 1)]), (2, [(1, 2), (2, 1), (2, 2)])])
+def test_the_preview_says_which_sheet_and_place_every_order_gets_in_the_order_asked_for(owner, slot, expected):
+    """The screen shows these beside each order and works nothing out itself: they are `labels.plan`, the rule the PDF is made by."""
+    (template,) = templates(owner)
+    anna, bram, cees = three(owner)
+    answer = several(owner, [cees, anna, bram], template, slot=slot, path=PREVIEW).get_json()
+    assert answer["places"] == [{"order_id": o["id"], "sheet": sheet, "slot": place} for o, (sheet, place) in zip([cees, anna, bram], expected)]
+    pdf = several(owner, [cees, anna, bram], template, slot=slot).data                                              # and the PDF has them there
+    for order_name, (sheet, place) in zip(("Cees Culemborg", "Anna Aalst", "Bram Breda"), expected):
+        assert order_name in written(pdf, sheet - 1, upper=(place == 1))
+
+
+def test_the_preview_follows_the_template(owner):
+    business(owner)
+    full, bare = templates(owner, TEMPLATE, {**TEMPLATE, "name": "Kaal", "fields": {field: False for field in labels.FIELDS}})
+    orders = three(owner)[:2]
+    (all_on,) = pictures(several(owner, orders, full, path=PREVIEW))
+    (all_off,) = pictures(several(owner, orders, bare, path=PREVIEW))
+    assert all_on != all_off and dark(all_on) > dark(all_off) > 0                                                   # only the addresses are left
+
+
+def test_the_preview_makes_and_keeps_nothing(owner, app):
+    business(owner)
+    (template,) = templates(owner)
+    order = new_order(owner)
+    before = owner.get(f"/api/orders/{order['id']}", headers=H).get_json()
+    pictures(several(owner, [order], template, path=PREVIEW))
+    assert owner.get(f"/api/orders/{order['id']}", headers=H).get_json() == before
 
 
 # --- the fields ------------------------------------------------------------------------------------------------

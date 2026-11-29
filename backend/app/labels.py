@@ -1,10 +1,11 @@
-"""Order labels: a shipping label for one order, as a PDF with one label on it.
+"""Order labels: a shipping label for an order, as a PDF with the label on a sheet; for several orders at once, a PDF with all their labels, one after the other.
 
 Two things are chosen, and both are a list that grows by one entry (never by a change of the code around it):
 
 * a **sheet** (`FORMATS`): the paper the labels are printed on and where each label sits on it. Today one, an A4 sheet of sticker paper with two
-  A5 labels; a sheet of four A6 labels, or a single A6, is one more `Sheet` here. The PDF is always a whole sheet with **one** label on it, in
-  the place the person picks (`slot`, counted from 1 in the order the sheet lists them), so a half-used sheet can go through the printer again.
+  A5 labels; a sheet of four A6 labels, or a single A6, is one more `Sheet` here. The first label goes in the place the person picks (`slot`, counted
+  from 1 in the order the sheet lists them), so a half-used sheet can go through the printer again; the labels after it follow in the order the sheet
+  numbers its places and go on to a new sheet when one is full (`plan`). One order is one label on a sheet of its own, in the place picked.
 * a **layout** (`LAYOUTS`): what is drawn inside one label. A layout is a function that draws into the box it is given (`Box`, in points) and never
   knows which sheet it is on, so every layout works on every sheet, whatever the size of its labels.
 
@@ -18,13 +19,18 @@ A **label template** is a name for one such choice: `{id, name, format, layout, 
 (`preferences.SHARED`, so the backup, restoring one and the factory reset carry them without a table of their own), validated here
 (`validated_templates`, used by `api.validated_preferences`) and chosen on an order. The label says what the order says now: it is never kept.
 
+The **preview** (`preview_pages`) is that same PDF turned into one picture per sheet, with the places of the sheet drawn as faint dashed outlines (`guides`;
+never in the PDF that is printed), so what the person sees is what is printed and not a second drawing of the layout that could drift from it.
+
 The names of sheets, places and layouts are texts of the server (`label.format_<id>`, `label.slot_<id>_<n>`, `label.layout_<id>`), looked up
 in the language of the request by `options`; `tests/test_labels.py` fails for an entry that has none.
 """
+import threading
 import uuid
 from dataclasses import dataclass
 from io import BytesIO
 
+import pypdfium2
 from flask import Blueprint, jsonify
 from reportlab.lib import colors
 from reportlab.lib.units import mm
@@ -39,6 +45,10 @@ from .i18n import request_language, translate
 bp = Blueprint("labels", __name__, url_prefix="/api/labels")
 MAX_TEMPLATES = 20
 MAX_NAME = 60
+MAX_LABELS = 100               # orders in one go: a PDF and its preview are made on the spot while the person waits
+PREVIEW_SCALE = 1.1            # points to pixels: an A4 sheet becomes about 655 x 927, enough to read the small print when it is shown at half that size on a sharp screen
+PREVIEW_SHEETS = 6             # sheets of the preview per request: a long batch is looked at in parts, so what the person waits for and what is sent stays small
+PREVIEW_COLOURS = 64           # colours of a picture of the preview (see `preview_pages`)
 
 
 @bp.before_request
@@ -251,22 +261,92 @@ def shipping_label(canvas: Canvas, box: Box, data: LabelData) -> None:
 
 # --- making the PDF ------------------------------------------------------------------------------------------------
 
-def render(order: dict, business: dict, logo: "dict | None", template: dict, slot: int) -> bytes:
-    """One page the size of the template's sheet with the label of this order in place number `slot`; the rest of the sheet stays empty."""
+GUIDE = colors.Color(0.74, 0.74, 0.74)
+
+
+def plan(count: int, sheet: Sheet, first_slot: int) -> list:
+    """Where `count` labels go, as (sheet number from 0, place from 1): the first in place `first_slot` of the first sheet, each next one in the next place
+    that the sheet numbers, and on a new sheet when one is full. Places before `first_slot` stay empty, so a half-used sheet is used up first."""
+    return [(number, place + 1) for number, place in (divmod(first_slot - 1 + n, len(sheet.slots)) for n in range(count))]
+
+
+def _guides(canvas: Canvas, sheet: Sheet) -> None:
+    """The places of the sheet as faint dashed outlines, so a preview shows which are used and which stay empty. Never drawn in the PDF that is printed."""
+    canvas.saveState()
+    canvas.setStrokeColor(GUIDE)
+    canvas.setLineWidth(0.6)
+    canvas.setDash(3, 3)
+    for place in range(1, len(sheet.slots) + 1):
+        box = _box(sheet, place)
+        canvas.rect(box.x + 2, box.y + 2, box.width - 4, box.height - 4)
+    canvas.restoreState()
+
+
+def render_many(orders: list, business: dict, logo: "dict | None", template: dict, first_slot: int = 1, *, guides: bool = False) -> bytes:
+    """The labels of these orders, in the order given, on as many sheets of the template's sheet as it takes (`plan`): the first in place number `first_slot`,
+    the places before it and after the last label stay empty. Every label is drawn by the same layout from the same template, so they all look alike.
+    `guides` is for the preview only."""
     sheet, draw = FORMATS.get(template["format"]), LAYOUTS.get(template["layout"])
     if sheet is None or draw is None:                                       # a sheet or layout that a later release no longer has
         raise ApiError(404, "label.err_no_template")
-    if not 1 <= slot <= len(sheet.slots):
+    if not 1 <= first_slot <= len(sheet.slots):
         raise ApiError(400, "label.err_slot", max=len(sheet.slots))
-    data = label_data(order, business, logo, template.get("fields"))
+    if not orders or len(orders) > MAX_LABELS:
+        raise ApiError(400, "label.err_orders", max=MAX_LABELS)
+    data = [label_data(order, business, logo, template.get("fields")) for order in orders]
     buffer = BytesIO()
     canvas = Canvas(buffer, pagesize=(sheet.page_mm[0] * mm, sheet.page_mm[1] * mm), pageCompression=1)
-    canvas.setTitle(translate(data.lang, "label.title", n=data.number))
+    canvas.setTitle(translate(data[0].lang, "label.title", n=data[0].number) if len(data) == 1 else translate(data[0].lang, "label.title_many", count=len(data)))
     canvas.setAuthor(_one_line(business.get("name")))
-    draw(canvas, _box(sheet, slot), data)
+    current = -1
+    for (number, place), label in zip(plan(len(data), sheet, first_slot), data):
+        while current < number:                                             # the next sheet (the first one too), with its guides
+            if current >= 0:
+                canvas.showPage()
+            current += 1
+            if guides:
+                _guides(canvas, sheet)
+        draw(canvas, _box(sheet, place), label)
     canvas.showPage()
     canvas.save()
     return buffer.getvalue()
+
+
+def render(order: dict, business: dict, logo: "dict | None", template: dict, slot: int) -> bytes:
+    """One page the size of the template's sheet with the label of this order in place number `slot`; the rest of the sheet stays empty."""
+    return render_many([order], business, logo, template, slot)
+
+
+# --- the preview ---------------------------------------------------------------------------------------------------
+
+_PDFIUM = threading.Lock()                  # PDFium is not thread-safe: a worker that is asked for two previews at once does them one after the other
+
+
+def preview_pages(pdf: bytes, start: int = 0, count: int = PREVIEW_SHEETS) -> tuple:
+    """(the number of pages of this PDF, one PNG for each of the `count` pages from page number `start`, counted from 0; fewer at the end, none beyond it).
+    The PDF is the one that is printed (`render_many`), so the picture is the label itself. The pictures have `PREVIEW_COLOURS` colours: text and outlines are
+    greys, so little is lost, and a sheet is a quarter of the size it is in full colour."""
+    pages = []
+    with _PDFIUM:
+        document = pypdfium2.PdfDocument(pdf)
+        try:
+            total = len(document)
+            for number in range(start, min(start + count, total)):
+                page = document[number]
+                image = page.render(scale=PREVIEW_SCALE).to_pil().convert("RGB").quantize(colors=PREVIEW_COLOURS)
+                out = BytesIO()
+                image.save(out, "PNG")
+                pages.append(out.getvalue())
+                page.close()
+        finally:
+            document.close()
+    return total, pages
+
+
+def preview(orders: list, business: dict, logo: "dict | None", template: dict, first_slot: int = 1, start: int = 0) -> tuple:
+    """(the number of sheets that `render_many` makes for these orders, a PNG of each of `PREVIEW_SHEETS` of them from sheet number `start`, counted from 0),
+    with the places of the sheet outlined. A long batch is looked at in parts: the screen asks for the next part when the person wants to see it."""
+    return preview_pages(render_many(orders, business, logo, template, first_slot, guides=True), start)
 
 
 # --- the templates -------------------------------------------------------------------------------------------------

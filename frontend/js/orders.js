@@ -4,6 +4,7 @@ import { formatDate, t } from './i18n.js';
 import { customerFields, customerLines, customerPicker, emptyCustomer, originFields } from './customers.js';
 import { colourOf, spoolIcon } from './filament-ui.js';
 import { listView } from './listview.js';
+import { labelsDialog, loadLabelChoice, placeAfter, rememberLabelChoice, slotsOf } from './order-labels.js';
 import { openLightbox } from './lightbox.js';
 import { setDirty } from './updates.js';
 import { ROUNDINGS, backLink, confirmDialog, enhanceDialog, eur, field, fill, fmt, h, headAction, icon, numberInput, parseNum, saveBlob, spoolName, toast } from './ui.js';
@@ -36,8 +37,8 @@ function filamentFlag(o) {
 
 // --- list -----------------------------------------------------------------------
 
-/** The overview of orders. `customer` (an id) narrows it to the orders of that customer, as the link on a customer does. */
-export function orderListView({ customer = '' } = {}) {
+/** The overview of orders. `customer` (an id) narrows it to the orders of that customer, as the link on a customer does. `ctx.prefs` is where the label templates are. */
+export function orderListView({ customer = '', ctx = { prefs: {} } } = {}) {
   const href = (o) => `#/bestellingen/${o.id}`;
   let customers = new Map();                                       // customer id -> how the filter names it, from the rows (the newest order's name comes first)
   // One select on the row sets the stage at once, without opening the order.
@@ -58,9 +59,11 @@ export function orderListView({ customer = '' } = {}) {
     chips: { label: t('orders.filter_status'), all: t('orders.all'), options: STATUSES.map((s) => [s, statusLabel(s)]), value: (o) => o.status },
     // All the orders of one customer: the pull-down offers the customers that have orders here, with their number (two can share a name).
     filters: [{ key: 'customer', label: t('orders.customer'), all: t('orders.all_customers'), value: (o) => o.customer_id, name: (id) => customers.get(id) || id }],
-    // Orders can be chosen, several at once, to give them to another customer. One that has an invoice cannot be: that invoice went out for the customer it was made for.
-    select: { id: (o) => o.id, can: (o) => !o.invoice_number, cannot: t('orders.locked_by_invoice'), label: (o) => titleOf(o),
-      actions: [{ icon: 'account-group', label: t('orders.assign'), primary: true, run: (rows) => assignDialog(rows) }] },
+    // Orders can be chosen, several at once: to print their labels in one go (any order, with or without an invoice), or to give them to another customer. One that has
+    // an invoice cannot be given away: that invoice went out for the customer it was made for, so the choice of one holds that action back and nothing else.
+    select: { id: (o) => o.id, label: (o) => titleOf(o),
+      actions: [{ icon: 'printer', label: t('orders.labels_print'), primary: true, run: (rows) => labelsDialog(rows, ctx) },
+        { icon: 'account-group', label: t('orders.assign'), can: (o) => !o.invoice_number, cannot: t('orders.locked_by_invoice'), run: (rows) => assignDialog(rows) }] },
     sorts: [
       { key: 'date', label: t('orders.date'), value: (o) => `${o.order_date || ''} ${String(o.number).padStart(9, '0')}`, desc: true },
       { key: 'number', label: t('sort.number'), value: (o) => Number(o.number), desc: true },
@@ -615,15 +618,10 @@ function buildEditor(order, navigate, ctx) {
   // A PDF with one label of this order, on a sheet of the template that is picked. The sheet and its places have the server's names (`/api/labels/options`,
   // asked for only when there is a template); the choice is remembered in this browser, and once a label is made the place moves on to the next one on the
   // sheet, so a half-used sheet can be used up.
-  const labelChoice = (() => {
-    let kept = {};
-    try { kept = JSON.parse(localStorage.getItem('pp-label') || '{}') || {}; } catch { /* private mode: nothing is remembered */ }
-    return { template: String(kept.template || ''), slot: Number(kept.slot) || 1 };
-  })();
+  const labelChoice = loadLabelChoice();                                           // the same choice as the labels of the overview (`order-labels.js`)
   let labelOptions = null;
   const labelTemplates = () => ctx.prefs.label_templates || [];                    // read when it is needed, never copied
-  const rememberLabel = () => { try { localStorage.setItem('pp-label', JSON.stringify(labelChoice)); } catch { /* not kept */ } };
-  const slotsOf = (template) => labelOptions.formats.find((f) => f.id === template.format)?.slots || [{ id: 1, name: '1' }];
+  const rememberLabel = () => rememberLabelChoice(labelChoice);
 
   function drawLabel() {
     const list = labelTemplates();
@@ -634,7 +632,7 @@ function buildEditor(order, navigate, ctx) {
     if (!labelOptions) { fill(labelBox, h('p', { class: 'muted' }, t('common.loading'))); return; }
     const template = list.find((x) => x.id === labelChoice.template) || list[0];
     labelChoice.template = template.id;
-    const slots = slotsOf(template);
+    const slots = slotsOf(labelOptions, template);
     if (!slots.some((s) => s.id === labelChoice.slot)) labelChoice.slot = slots[0].id;
     fill(labelBox,
       field(t('orders.label_template'), h('select', { onchange: (e) => { labelChoice.template = e.target.value; rememberLabel(); drawLabel(); } },
@@ -654,8 +652,7 @@ function buildEditor(order, navigate, ctx) {
       toast(t('orders.label_made', { name }));
       const used = labelTemplates().find((x) => x.id === labelChoice.template);
       if (used) {
-        const slots = slotsOf(used);
-        labelChoice.slot = slots[(slots.findIndex((s) => s.id === labelChoice.slot) + 1) % slots.length].id;      // the next label on the sheet
+        labelChoice.slot = placeAfter(slotsOf(labelOptions, used), labelChoice.slot, 1);      // the next label on the sheet
         rememberLabel();
       }
       drawLabel();

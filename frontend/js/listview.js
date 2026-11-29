@@ -37,8 +37,10 @@ function remembered(id) {
  *   summary   (rows) => node or text above the rows (totals of what is listed)
  *   toggles   nodes shown with the filters (show archived)
  *   select    { id: (row) => text, can: (row) => whether it may be chosen, cannot: why not (a tooltip), label: (row) => its name, actions: [{ icon, label, primary,
- *             run: async (rows) => true when it is done }] }: a *Select* switch that gives every row a checkbox (a click on the row does the same) and a bar with
- *             what can be done with the chosen rows at once. Only rows that are shown can be chosen: a row that a search or a filter hides is let go
+ *             can: (row) => whether the action may be done to it, cannot: why not, run: async (rows) => true when it is done }] }: a *Select* switch that gives every
+ *             row a checkbox (a click on the row does the same) and a bar with what can be done with the chosen rows at once. Only rows that are shown can be chosen:
+ *             a row that a search or a filter hides is let go. `can` of the select keeps a row from being chosen at all; `can` of an action keeps only that action
+ *             from being done while a row it does not suit is chosen (the button waits and `cannot` says why, in the bar), so the other actions stay open to the row
  *   empty     the text of an overview with nothing in it; `noMatch` the text when the search or the filters leave nothing
  */
 export function listView(config) {
@@ -221,6 +223,8 @@ export function listView(config) {
   let shown = [];                                                   // the rows that are listed now
   const chosenRows = () => shown.filter((row) => chosen.has(idOf(row)));
 
+  const unsuited = (action, rows) => !!action.can && rows.some((row) => !action.can(row));              // one chosen row that the action does not suit holds the action back
+
   function drawBulk() {
     if (!bulk) return;
     bulk.hidden = !selecting;
@@ -236,11 +240,14 @@ export function listView(config) {
       } }, t('list.select_all')),
       h('button', { class: 'btn tool bulk-none', type: 'button', disabled: !rows.length, onclick: () => { chosen.clear(); draw(); } }, t('list.select_none')),
       h('span', { class: 'grow' }),
-      select.actions.map((action) => h('button', { class: `btn tool${action.primary ? ' primary' : ''}`, type: 'button', disabled: !rows.length, onclick: async () => {
-        const done = await action.run(chosenRows());
-        if (done) { chosen.clear(); draw(); }
-      } }, action.icon ? icon(action.icon) : null, h('span', {}, action.label))),
-      h('button', { class: 'btn tool bulk-done', type: 'button', onclick: () => setSelecting(false) }, t('list.select_done')));
+      select.actions.map((action) => h('button', { class: `btn tool${action.primary ? ' primary' : ''}`, type: 'button', disabled: !rows.length || unsuited(action, rows),
+        title: unsuited(action, rows) ? action.cannot || null : null, onclick: async () => {
+          const done = await action.run(chosenRows());
+          if (done) { chosen.clear(); draw(); }
+        } }, action.icon ? icon(action.icon) : null, h('span', {}, action.label))),
+      h('button', { class: 'btn tool bulk-done', type: 'button', onclick: () => setSelecting(false) }, t('list.select_done')),
+      // what a waiting action is waiting for, said in words (a tooltip is not seen on a phone)
+      select.actions.filter((action) => unsuited(action, rows) && action.cannot).map((action) => h('p', { class: 'bulk-note muted', role: 'status' }, `${action.label}: ${action.cannot}`)));
   }
 
   const box = (row) => {

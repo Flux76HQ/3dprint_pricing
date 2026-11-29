@@ -39,11 +39,14 @@ export async function upload(path, formData, method = 'POST') {
   return data;
 }
 
-/** Fetches a file the server sends as an attachment (a POST when making it changes something). Resolves { blob, name }.
- *  `onProgress(received, total)` is called as the body arrives (total is 0 when the server did not say how big it is). */
-export async function downloadFile(path, { method = 'GET', onProgress } = {}) {
+/** Fetches a file the server sends as an attachment (a POST when making it changes something, or needs more than an address can say: `body` is sent as JSON).
+ *  Resolves { blob, name }. `onProgress(received, total)` is called as the body arrives (total is 0 when the server did not say how big it is). */
+export async function downloadFile(path, { method = 'GET', body, onProgress } = {}) {
   let res;
-  try { res = await fetch(path, { method, credentials: 'same-origin', headers: langHeader() }); } catch { throw new ApiError(0, t('api.no_connection')); }
+  try {
+    res = await fetch(path, { method, credentials: 'same-origin', body: body === undefined ? undefined : JSON.stringify(body),
+      headers: body === undefined ? langHeader() : { ...langHeader(), 'Content-Type': 'application/json' } });
+  } catch { throw new ApiError(0, t('api.no_connection')); }
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new ApiError(res.status, data.error || t('api.error_status', { status: res.status }));

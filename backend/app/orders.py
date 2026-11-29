@@ -4,6 +4,7 @@ The prices on an order line are the price per piece including VAT, copied from a
 a line of its own); the totals are worked out here, never in the browser: per VAT rate the VAT is taken out of the sum of the
 lines, so what the customer pays is exactly the sum of what the lines say.
 """
+import base64
 import re
 import uuid
 from datetime import date
@@ -603,8 +604,64 @@ def get_label(order_id):
             raise ApiError(404, "err.order_not_found")
         shared = preferences.shared(conn)
         logo = invoice_logo.load(conn)
+    template = _label_template(shared, template_id)
+    content = labels.render(order, shared.get("business") or {}, logo, template, slot)
+    return Response(content, mimetype="application/pdf", headers={"Content-Disposition": f'attachment; filename="Label-{order["number"]}.pdf"'})
+
+
+def _label_template(shared: dict, template_id: str) -> dict:
     template = next((t for t in shared.get("label_templates") or [] if t.get("id") == template_id), None)
     if template is None:
         raise ApiError(404, "label.err_no_template")
-    content = labels.render(order, shared.get("business") or {}, logo, template, slot)
-    return Response(content, mimetype="application/pdf", headers={"Content-Disposition": f'attachment; filename="Label-{order["number"]}.pdf"'})
+    return template
+
+
+def _labels_request() -> tuple:
+    """What a request for the labels of several orders says, checked: `order_ids` (1 to `labels.MAX_LABELS`; an order named twice counts once), `template` (an id)
+    and `slot`, the place of the first label (default 1). Gives the orders in the order asked for, the business details, the logo, the template and the place.
+    All of the orders must be there: one that is not makes the whole request a 404, so a label never goes missing from a batch without the person knowing."""
+    body = json_body()
+    ids = body.get("order_ids")
+    if not isinstance(ids, list) or not ids or len(ids) > labels.MAX_LABELS:
+        raise ApiError(400, "label.err_orders", max=labels.MAX_LABELS)
+    try:
+        wanted = list(dict.fromkeys(str(uuid.UUID(str(i))) for i in ids))
+    except ValueError:
+        raise ApiError(400, "label.err_orders", max=labels.MAX_LABELS) from None
+    slot = body.get("slot", 1)
+    if isinstance(slot, bool) or not isinstance(slot, int):
+        slot = 0                                                     # not a place on any sheet: `labels.render_many` refuses it with the number of places there are
+    template_id = str(body.get("template") or "").strip().lower()
+    with pool().read() as conn:
+        rows = conn.execute("SELECT * FROM orders WHERE id IN (SELECT value FROM json_each(%s))", (id_list(wanted),)).fetchall()
+        shared = preferences.shared(conn)
+        logo = invoice_logo.load(conn)
+    if len(rows) != len(wanted):
+        raise ApiError(404, "err.order_not_found")
+    by_id = {str(row["id"]): row for row in rows}
+    return [by_id[i] for i in wanted], shared.get("business") or {}, logo, _label_template(shared, template_id), slot
+
+
+@bp.post("/labels")
+def make_labels():
+    """The labels of these orders (`{order_ids, template, slot}`) as one PDF: every label made by the same template, so they all look alike, the first in place
+    `slot` of the first sheet and the rest after it, on a new sheet when one is full. Like a single label it says what the orders say now and is not kept."""
+    orders, business, logo, template, slot = _labels_request()
+    content = labels.render_many(orders, business, logo, template, slot)
+    return Response(content, mimetype="application/pdf", headers={"Content-Disposition": f'attachment; filename="Labels-{date.today().isoformat()}.pdf"'})
+
+
+@bp.post("/labels/preview")
+def preview_labels():
+    """What `make_labels` would print, as one PNG per sheet (base64, for the screen to show as it is): the PDF itself, turned into pictures, with the places of the sheet outlined.
+    Nothing is made or kept: the same request is what the *Labels maken* button then sends. A long batch is shown in parts of `labels.PREVIEW_SHEETS` sheets: `offset` is the
+    number of the first sheet wanted (from 0, default 0); the answer has the number of `labels` and of `sheets` there are in all, the `places` (sheet from 1 and place from 1) that
+    `labels.plan` gives each order, so the screen shows where every label goes without working it out again, and the `pages` from `offset` on."""
+    orders, business, logo, template, slot = _labels_request()
+    offset = json_body().get("offset", 0)
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise ApiError(400, "label.err_offset")
+    sheets, pages = labels.preview(orders, business, logo, template, slot, offset)
+    places = [{"order_id": str(order["id"]), "sheet": number + 1, "slot": place}
+              for (number, place), order in zip(labels.plan(len(orders), labels.FORMATS[template["format"]], slot), orders)]
+    return jsonify({"labels": len(orders), "sheets": sheets, "offset": offset, "places": places, "pages": [base64.b64encode(png).decode("ascii") for png in pages]})

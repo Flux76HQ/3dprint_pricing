@@ -108,9 +108,9 @@ function pageContent({ page, id, extra }) {
       if (id) return projectEditorView(id === 'nieuw' ? null : id, navigate, { get prefs() { return prefs; }, setPrefs, get aiImages() { return session.aiImages; } });
       return projectListView({ get prefs() { return prefs; }, setPrefs, get aiImages() { return session.aiImages; } });
     case 'bestellingen':
-      if (id === 'klant' && extra) return orderListView({ customer: extra });                         // the orders of one customer: #/bestellingen/klant/<id>
+      if (id === 'klant' && extra) return orderListView({ customer: extra, ctx: { get prefs() { return prefs; } } });       // the orders of one customer: #/bestellingen/klant/<id>
       if (id) return orderEditorView(id === 'nieuw' ? null : id, navigate, { get prefs() { return prefs; }, get aiImages() { return session.aiImages; } });
-      return orderListView();
+      return orderListView({ ctx: { get prefs() { return prefs; } } });
     case 'klanten':
       if (id) return customerEditorView(id === 'nieuw' ? null : id, navigate);
       return customerListView();
