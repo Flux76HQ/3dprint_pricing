@@ -1100,7 +1100,7 @@ export function settingsView(ctx, requested) {
         h('datalist', { id: 'vat-presets-settings' }, ['0', '9', '21'].map((v) => h('option', { value: v })))),
       companyCard(ctx), qrCard(ctx), invoiceLogoCard(), invoiceTemplateCard()],
     labels: () => [labelTemplatesCard(ctx)],
-    filamenten: () => filamentLibraryCards(),
+    filamenten: () => filamentLibraryCards({ admin }),
     notificaties: () => notificationsCards(ctx),
     gebruikers: () => usersCards(),
     koppelingen: () => integrationsCards([sourceCards()]),

@@ -77,7 +77,7 @@ def test_geel_and_yellow_get_one_name_in_spoolman_and_in_the_library_after_the_l
     make(owner, "/api/filament-library", {**YELLOW, "product_type": "", "colour": "Yellow", "filament_id": ""})
     plan = merge(owner, dry=True).get_json()
     assert (plan["spoolman"]["merged"], plan["library"]["renamed"], plan["library"]["merged"]) == (1, 1, 0)
-    assert plan["changes"] == [{"where": "spoolman", "of": "Bambu Lab · PLA", "from": "Geel", "to": "Yellow", "merged": True, "spools": 0},
+    assert plan["changes"] == [{"where": "spoolman", "of": "Bambu Lab · PLA", "from": "Geel", "into": "Yellow", "to": "Yellow", "merged": True, "spools": 0},
                                {"where": "library", "of": "Bambu Lab · PLA", "from": "Geel", "to": "Yellow"}]
     assert server.deleted == [] and colours(owner) == ["Geel", "Yellow"]                # the list is only a list
     done = merge(owner)
@@ -101,7 +101,7 @@ def test_the_spools_move_to_the_filament_that_stays_and_the_empty_one_is_deleted
     server.spools = [spool_on(7, geel), spool_on(8, geel, archived=True), spool_on(9, yellow)]
     plan = merge(owner, dry=True).get_json()
     assert plan["spoolman"] == {"renamed": 0, "merged": 1, "moved": 1, "kept": 0, "left": 0}      # Geel has two spools, Yellow one: Geel stays, one spool moves
-    assert plan["changes"][0] == {"where": "spoolman", "of": "Bambu Lab · PLA", "from": "Yellow", "to": "Yellow", "merged": True, "spools": 1}
+    assert plan["changes"][0] == {"where": "spoolman", "of": "Bambu Lab · PLA", "from": "Yellow", "into": "Geel", "to": "Yellow", "merged": True, "spools": 1}
     assert server.moved == [] and server.deleted == [] and [f["name"] for f in server.filaments] == ["Yellow", "Geel"]
     done = merge(owner).get_json()
     assert done["spoolman"] == plan["spoolman"]
