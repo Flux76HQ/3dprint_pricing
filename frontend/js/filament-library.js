@@ -53,18 +53,26 @@ function listCard(state) {
     h('p', { class: 'muted' }, t('library.intro')), h('div', { class: 'field' }, search), count, body);
 }
 
-/** The lines of an invoice, to choose from: what goes in the library. The rolls on the shelf are never touched from here. */
+/** The lines of an invoice, to choose from: what goes in the library, and which of those lines also put their rolls in the stock (one roll per piece
+ * bought, full, at the price that was paid; the server works the price out). A line of an order that was imported before starts without the rolls. */
 function invoiceDialog(invoice, onDone) {
-  const rows = invoice.lines.map((line) => ({
-    line, add: h('input', { type: 'checkbox', class: 'toggle', role: 'switch', checked: true, 'aria-label': t('library.invoice_add') }) }));
+  const rows = invoice.lines.map((line) => {
+    const add = h('input', { type: 'checkbox', class: 'toggle', role: 'switch', checked: true, 'aria-label': t('library.invoice_add') });
+    const stock = h('input', { type: 'checkbox', class: 'toggle', role: 'switch', checked: !line.imported, 'aria-label': t('library.invoice_stock', { n: line.quantity }) });
+    add.addEventListener('change', () => { stock.disabled = !add.checked; });       // a roll needs its filament in the library: it is made from that line
+    return { line, add, stock };
+  });
   const error = h('p', { class: 'error', role: 'alert', hidden: true });
   const apply = async () => {
-    const lines = rows.filter((r) => r.add.checked).map((r) => r.line);
-    if (!lines.length) { error.textContent = t('library.invoice_none'); error.hidden = false; return; }
+    const chosen = rows.filter((r) => r.add.checked);
+    if (!chosen.length) { error.textContent = t('library.invoice_none'); error.hidden = false; return; }
+    const lines = chosen.map((r) => ({ ...r.line, rolls: r.stock.checked ? r.line.quantity : 0 }));
     try {
-      const done = await api('POST', '/api/filament-library/invoice/apply', { lines });
+      const done = await api('POST', '/api/filament-library/invoice/apply', { order_number: invoice.order_number || invoice.invoice_number || '', lines });
       dialog.close();
-      toast(t('library.import_done', done));
+      toast([t('library.import_done', done), done.rolls ? t('library.invoice_rolls_done', { n: done.rolls }) : null,
+        done.spoolman && !done.spoolman.error ? t('library.invoice_spoolman_done', { n: done.spoolman.pushed }) : null].filter(Boolean).join(' '));
+      if (done.spoolman && done.spoolman.error) toast(t('library.invoice_spoolman_failed', { reason: done.spoolman.error }), 'error');
       onDone();
     } catch (e) { error.textContent = e.message; error.hidden = false; }
   };
@@ -75,14 +83,16 @@ function invoiceDialog(invoice, onDone) {
       ...invoice.warnings.map((text) => h('p', { class: 'notice', role: 'status' }, text)),
       invoice.skipped.length ? h('p', { class: 'muted' }, t('library.invoice_skipped', { names: invoice.skipped.join(', ') })) : null,
       h('p', { class: 'hint' }, t('library.invoice_hint_library')),
-      h('ul', { class: 'plain-list' }, rows.map(({ line, add }) => h('li', { class: 'list-row' },
+      h('ul', { class: 'plain-list' }, rows.map(({ line, add, stock }) => h('li', { class: 'list-row' },
         h('div', { class: 'item-head' }, spoolIcon(colourOf(line), 30),
           h('div', { class: 'grow' }, h('strong', {}, libraryName(line)),
             h('p', { class: 'muted' }, [line.filament_id ? `${t('library.id_short')} ${line.filament_id}` : null,
-              t('library.invoice_price', { price: eur(line.price) })].filter(Boolean).join(' · ')),
+              t('library.invoice_price', { price: eur(line.price) }), t('library.invoice_paid', { price: eur(line.paid) })].filter(Boolean).join(' · ')),
             h('p', { class: 'muted' }, line.barcode ? t('library.invoice_barcode', { code: line.barcode }) : t('library.invoice_no_barcode')),
-            line.library_id ? h('p', { class: 'muted' }, t('library.invoice_known')) : null)),
-        h('label', { class: 'check' }, add, t('library.invoice_add'))))),
+            line.library_id ? h('p', { class: 'muted' }, t('library.invoice_known')) : null,
+            line.imported ? h('p', { class: 'muted' }, t('library.invoice_in_stock', { n: line.imported })) : null)),
+        h('label', { class: 'check' }, add, t('library.invoice_add')),
+        h('label', { class: 'check' }, stock, t('library.invoice_stock', { n: line.quantity }))))),
       error,
       h('div', { class: 'row end' },
         h('button', { class: 'btn', type: 'button', onclick: () => dialog.requestClose() }, t('common.cancel')),

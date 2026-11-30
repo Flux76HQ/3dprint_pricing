@@ -81,7 +81,7 @@ function resources() {
     id: 'filament', title: t('filament.title'), path: '/api/spools', empty: t('filament.empty'), archivable: true,
     intro: t('filament.intro'),
     defaults: { brand: '', product_type: '', material: '', colour: '', colour_hex: '', roll_weight_g: '1000', price: '', remaining_g: '1000',
-      barcode: '', group: '', diameter_mm: '1.75', print_temp_c: '', bed_temp_c: '', notify_low: false, notes: '', add_to_library: true },
+      barcode: '', filament_id: '', group: '', diameter_mm: '1.75', print_temp_c: '', bed_temp_c: '', notify_low: false, notes: '', add_to_library: true },
     fields: [
       { key: 'barcode', label: t('filament.barcode'), type: 'barcode', hint: t('filament.barcode_hint') },
       { key: 'brand', label: t('filament.brand'), type: 'brand', required: true },
@@ -91,6 +91,7 @@ function resources() {
       { key: 'material', label: t('filament.material'), type: 'text', placeholder: t('filament.material_ph') },
       { key: 'colour', label: t('filament.colour'), type: 'text', placeholder: t('filament.colour_ph') },
       { key: 'colour_hex', label: t('filament.colour_hex'), type: 'color', hint: t('filament.colour_hex_hint') },
+      { key: 'filament_id', label: t('library.filament_id'), type: 'text', hint: t('library.filament_id_hint') },
       { key: 'roll_weight_g', label: t('filament.roll_weight'), type: 'number', required: true },
       { key: 'price', label: t('filament.roll_price'), type: 'number', required: true },
       { key: 'remaining_g', label: t('filament.remaining'), type: 'number', required: true },
@@ -318,7 +319,7 @@ export function openForm(config, item, reload, { copyOf = null } = {}) {
   // A barcode field: type it, use a hardware scanner (it types and presses Enter), or scan with the
   // camera. A known barcode says so, fills in what is known about that filament (never over what was
   // already typed, and only for a new roll) and shows what is in stock of it: confirming is all that is left.
-  const CARRIED = ['brand', 'product_type', 'material', 'colour', 'colour_hex', 'roll_weight_g', 'price', 'diameter_mm', 'print_temp_c', 'bed_temp_c', 'notes', 'spoolmandb_id'];
+  const CARRIED = ['brand', 'product_type', 'material', 'colour', 'colour_hex', 'filament_id', 'roll_weight_g', 'price', 'diameter_mm', 'print_temp_c', 'bed_temp_c', 'notes', 'spoolmandb_id'];
   const dirty = new Set();          // fields the user typed in themselves
   function stockLine(stock) {
     if (!stock || !stock.roll_count) return t('barcode.none_left');
@@ -589,7 +590,7 @@ export function openForm(config, item, reload, { copyOf = null } = {}) {
   }
 
   // A new roll can start from the filament library: one pick fills in everything the library knows about that filament.
-  const FROM_LIBRARY = ['brand', 'product_type', 'material', 'colour', 'colour_hex', 'roll_weight_g', 'diameter_mm', 'print_temp_c', 'bed_temp_c', 'barcode', 'price'];
+  const FROM_LIBRARY = ['brand', 'product_type', 'material', 'colour', 'colour_hex', 'filament_id', 'roll_weight_g', 'diameter_mm', 'print_temp_c', 'bed_temp_c', 'barcode', 'price'];
   function libraryPicker() {
     const select = h('select', { id: 'f-library', 'aria-describedby': 'f-library-hint' });
     const box = h('div', { class: 'field', hidden: true }, h('label', { for: 'f-library' }, t('library.pick')), select,

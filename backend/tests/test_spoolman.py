@@ -10,6 +10,7 @@ from app import config as config_module
 from app.config import ConfigError
 from tests.test_auth_api import H, post
 from tests.test_domain_api import make, owner, sheet_payload  # noqa: F401  (fixture)
+from tests.test_filament_library import shop  # noqa: F401  (fixture: the Bambu Lab web shop is never reached; the invoice import looks the barcodes up there)
 from tests.test_users import join_with_passkey, sql
 
 URL = "http://spoolman.test:7912"
@@ -42,6 +43,12 @@ class Spoolman:
         self.spools, self.used, self.down, self.answer, self.no_use = [], [], False, None, False
         self.patched, self.renamed, self.no_patch = [], [], False          # the locations that were set, those that were renamed, and a Spoolman that refuses both
         self.settings, self.setting_writes = {}, []                        # Spoolman's settings by key (the JSON text that is kept) and every write of one, as the value it holds
+        self.fields, self.no_fields = {}, False                           # the extra fields Spoolman has per entity (`filament`, `spool`): [{"key", "field_type"}], and a Spoolman that cannot list them
+
+    def _extra_is_known(self, entity, body):
+        """Spoolman refuses an `extra` key that no field of that entity has: so does this stand-in."""
+        for key in (body.get("extra") or {}):
+            assert any(f["key"] == key for f in self.fields.get(entity, [])), f"Spoolman has no field {key} on {entity}"
 
     def request(self, method, url, params=None, json=None, **kwargs):
         import json as jsonlib
@@ -60,7 +67,13 @@ class Spoolman:
         if method == "GET" and path in ("/vendor", "/filament"):
             items = self.vendors if path == "/vendor" else self.filaments
             return Reply(body=jsonlib.dumps(items[params["offset"]:params["offset"] + params["limit"]]).encode())
+        if method == "GET" and path.startswith("/field/"):
+            if self.no_fields:
+                return Reply(404, b"{}")
+            return Reply(body=jsonlib.dumps(self.fields.get(path.split("/")[2], [])).encode())
         if method == "POST" and path in ("/vendor", "/filament"):
+            if path == "/filament":
+                self._extra_is_known("filament", json)
             made = {"id": 100 + len(self.created), **json}
             self.created.append((path, json))
             if path == "/vendor":
@@ -72,8 +85,9 @@ class Spoolman:
         if method == "POST" and path == "/spool":
             if self.spool_limit is not None and len(self.made) >= self.spool_limit:
                 raise requests.ConnectionError("down")
+            self._extra_is_known("spool", json)
             filament = next(f for f in self.filaments if f["id"] == json["filament_id"])
-            made = {"id": 500 + len(self.made), "archived": False, "filament": filament, "price": json.get("price"),
+            made = {"id": 500 + len(self.made), "archived": False, "filament": filament, "price": json.get("price"), "extra": json.get("extra", {}),
                     "remaining_weight": json["remaining_weight"], "initial_weight": json["initial_weight"], "comment": json.get("comment", ""),
                     "location": json.get("location")}
             self.made.append(json)
@@ -421,7 +435,7 @@ def test_the_library_is_put_in_spoolman_as_vendors_and_filaments(owner, server):
     assert [path for path, _ in server.created] == ["/vendor", "/filament", "/filament"]
     assert server.created[0][1] == {"name": "Bambu Lab"}
     grey = server.created[1][1]
-    assert grey == {"name": "Basic Grijs", "vendor_id": 100, "material": "PLA", "price": 19.32, "density": 1.24, "diameter": 1.75, "weight": 1000.0,
+    assert grey == {"name": "Grijs", "vendor_id": 100, "material": "PLA Basic", "price": 19.32, "density": 1.24, "diameter": 1.75, "weight": 1000.0,
                     "article_number": "43992833229019", "settings_extruder_temp": 220, "settings_bed_temp": 55, "color_hex": "8E9089"}
     assert server.created[2][1]["density"] == 1.27 and "price" not in server.created[2][1]
 
@@ -491,7 +505,8 @@ def test_a_roll_typed_in_here_becomes_a_spool_in_spoolman_and_stays_one_roll(own
     assert res.status_code == 200 and res.get_json() == {"created": 1, "linked": 0, "filaments": 1, "vendors": 1, "skipped": 0, "left": 0}
     assert [path for path, _ in server.created] == ["/vendor", "/filament"]
     assert server.made == [{"filament_id": 101, "initial_weight": 1000.0, "remaining_weight": 640.0, "price": 19.32, "comment": "plank 2"}]
-    assert server.created[1][1]["name"] == "Basic Grijs" and server.created[1][1]["article_number"] == "43992833229019"
+    assert server.created[1][1]["name"] == "Grijs" and server.created[1][1]["material"] == "PLA Basic"
+    assert server.created[1][1]["article_number"] == "43992833229019"
     assert "comment" not in server.created[1][1]                                                  # the roll's notes are the spool's
     linked = [r for r in owner.get("/api/spools").get_json() if r["id"] == roll["id"]][0]
     assert linked["spoolman_id"] == 500
@@ -748,3 +763,226 @@ def test_the_connection_passes_on_a_verdict_and_nothing_of_what_spoolman_said(ow
 def test_everybody_signed_in_may_ask_for_the_state_and_nobody_else(app, owner, server):
     assert connection(join_with_passkey(app, owner))["state"] == "active"
     assert app.test_client().get("/api/spoolman/connection").status_code == 401
+
+
+# --- the name of a filament in Spoolman: "material + type" and the colour alone ---------------------------------------
+
+BAMBU_ID_ON = {"filament": [{"key": "bambulab_id", "field_type": "text"}]}
+BAMBU_ID_ON_SPOOL = {"spool": [{"key": "bambulab_id", "field_type": "text"}]}
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("PLA Matte", ("PLA", "Matte")), ("PLA", ("PLA", "")), ("PETG HF", ("PETG", "HF")), ("PLA+ Silk", ("PLA+", "Silk")), ("PLA-CF", ("PLA-CF", "")),
+    ("pla  matte", ("pla", "matte")), ("PA12-CF Black Edition", ("PA12-CF", "Black Edition")), ("Support for PLA", ("Support for PLA", "")),
+    ("Silk PLA", ("Silk PLA", "")), ("PLAIN", ("PLAIN", "")), ("", ("", "")), (None, ("", ""))])
+def test_the_material_of_spoolman_is_split_into_material_and_type(text, expected):
+    from app import spoolman
+    assert spoolman.split_material(text) == expected
+
+
+@pytest.mark.parametrize("text", ["PLA Matte", "PLA", "PETG HF", "PLA+ Silk", "TPU 95A", "ABS", "Support for PLA", "PA12-CF Black Edition", ""])
+def test_split_and_join_round_trip(text):
+    from app import spoolman
+    assert spoolman.join_material(*spoolman.split_material(text)) == text
+
+
+def test_a_sync_splits_material_into_material_and_type(owner, server):
+    server.spools = [spool(1, name="Black", material="PLA Matte"), spool(2, name="Grey", material="PLA+ Silk"), spool(3, name="Red", material="Support for PLA"),
+                     spool(4, name="White", material="PLA")]
+    assert sync(owner).status_code == 200
+    got = rolls(owner)
+    assert [(got[n]["material"], got[n]["product_type"], got[n]["colour"]) for n in (1, 2, 3, 4)] == [
+        ("PLA", "Matte", "Black"), ("PLA+", "Silk", "Grey"), ("Support for PLA", "", "Red"), ("PLA", "", "White")]
+    server.spools[0]["filament"]["material"] = "PETG"                                   # and what Spoolman changes comes through, the type included
+    sync(owner)
+    assert (rolls(owner)[1]["material"], rolls(owner)[1]["product_type"]) == ("PETG", "")
+
+
+def test_the_old_form_is_read_as_it_stands(owner, server):
+    server.spools = [spool(1, name="Matte Black", material="PLA")]
+    sync(owner)
+    assert (rolls(owner)[1]["colour"], rolls(owner)[1]["product_type"], rolls(owner)[1]["material"]) == ("Matte Black", "", "PLA")
+
+
+def test_the_old_form_is_recognised_and_never_rewritten(owner, server):
+    server.vendors = [{"id": 5, "name": "BAMBU LAB"}]
+    server.filaments = [{"id": 9, "name": "Matte Black", "material": "PLA", "article_number": "", "vendor": server.vendors[0]}]
+    make(owner, "/api/filament-library", {"brand": "Bambu Lab", "product_type": "Matte", "material": "PLA", "colour": "Black", "roll_weight_g": 1000, "diameter_mm": "1.75"})
+    res = push(owner).get_json()
+    assert (res["created"], res["existing"]) == (0, 1) and server.created == []          # the filament it has is the one meant
+    assert server.filaments[0]["name"] == "Matte Black" and server.filaments[0]["material"] == "PLA"
+    make(owner, "/api/filament-library", {"brand": "Bambu Lab", "product_type": "Silk", "material": "PLA", "colour": "Gold", "roll_weight_g": 1000, "diameter_mm": "1.75"})
+    server.filaments.append({"id": 10, "name": "Gold", "material": "PLA Silk", "article_number": "", "vendor": server.vendors[0]})       # and the new form is found too
+    again = push(owner).get_json()
+    assert (again["created"], again["existing"]) == (0, 2) and server.created == []
+
+
+def test_a_roll_typed_in_here_is_linked_to_a_spool_in_either_form(owner, server):
+    first = hand_roll(owner, product_type="Matte", material="PLA", colour="Black", barcode="")
+    second = hand_roll(owner, product_type="Silk", material="PLA", colour="Gold", barcode="")
+    server.spools = [spool(1, name="Matte Black", material="PLA", article_number=""), spool(2, name="Gold", material="PLA Silk", article_number="")]
+    assert sync(owner).get_json()["linked"] == 2
+    assert rolls(owner)[1]["id"] == first["id"] and rolls(owner)[2]["id"] == second["id"]
+
+
+# --- the Bambu Lab ID, in Spoolman's own field `bambulab_id` ----------------------------------------------------------
+
+def test_the_bambulab_id_is_read_from_the_spool_or_else_the_filament(owner, server):
+    on_spool = spool(1)
+    on_spool["extra"] = {"bambulab_id": '"20202"'}
+    server.spools = [on_spool, spool(2, extra={"bambulab_id": '"10101"'}), spool(3, extra={"bambulab_id": "30303"}), spool(4, extra={"bambulab_id": "12"}),
+                     spool(5), spool(6, extra={"bambulab_id": '"' + "9" * 40 + '"'})]
+    sync(owner)
+    got = rolls(owner)
+    assert [got[n]["filament_id"] for n in (1, 2, 3, 4, 5)] == ["20202", "10101", "30303", "12", ""]
+    assert got[6]["filament_id"] == "9" * 20                                                  # clamped like every other value from Spoolman
+
+
+def test_a_sync_without_a_bambulab_id_keeps_the_local_one_and_one_from_spoolman_wins(owner, server):
+    roll = hand_roll(owner, filament_id="10101")
+    push_rolls(owner)
+    assert "extra" not in server.made[0]                                                      # Spoolman has no such field here: nothing is sent, and that is no error
+    sync(owner)
+    assert rolls(owner)[500]["id"] == roll["id"] and rolls(owner)[500]["filament_id"] == "10101"
+    server.spools[0]["extra"] = {"bambulab_id": '"20202"'}
+    sync(owner)
+    assert rolls(owner)[500]["filament_id"] == "20202"
+    server.spools[0]["extra"] = {}
+    sync(owner)
+    assert rolls(owner)[500]["filament_id"] == "20202"                                        # Spoolman not giving one is not Spoolman wiping it
+
+
+def test_the_bambulab_id_goes_with_a_new_filament_where_spoolman_has_the_field(owner, server):
+    server.fields = BAMBU_ID_ON
+    hand_roll(owner, filament_id="10101")
+    push_rolls(owner)
+    assert server.created[1][1]["extra"] == {"bambulab_id": '"10101"'} and "extra" not in server.made[0]
+
+
+def test_the_bambulab_id_goes_with_a_new_spool_where_the_field_is_on_spools(owner, server):
+    server.fields = BAMBU_ID_ON_SPOOL
+    hand_roll(owner, filament_id="10101")
+    push_rolls(owner)
+    assert "extra" not in server.created[1][1] and server.made[0]["extra"] == {"bambulab_id": '"10101"'}
+
+
+def test_the_filament_wins_when_both_have_the_field_and_a_roll_without_an_id_sends_nothing(owner, server):
+    server.fields = {**BAMBU_ID_ON, **BAMBU_ID_ON_SPOOL}
+    hand_roll(owner, filament_id="10101")
+    hand_roll(owner, colour="Zwart", barcode="2", filament_id="")
+    push_rolls(owner)
+    assert server.created[1][1]["extra"] == {"bambulab_id": '"10101"'} and "extra" not in server.created[2][1]
+    assert all("extra" not in made for made in server.made)
+
+
+def test_a_number_field_takes_a_numeric_id_only(owner, server):
+    server.fields = {"filament": [{"key": "bambulab_id", "field_type": "integer"}]}
+    hand_roll(owner, filament_id="10101")
+    hand_roll(owner, colour="Zwart", barcode="2", filament_id="A00")
+    push_rolls(owner)
+    assert server.created[1][1]["extra"] == {"bambulab_id": "10101"} and "extra" not in server.created[2][1]
+
+
+def test_a_spoolman_that_cannot_list_its_fields_still_gets_the_roll(owner, server):
+    server.no_fields = True
+    hand_roll(owner, filament_id="10101")
+    assert push_rolls(owner).get_json()["created"] == 1 and "extra" not in server.created[1][1]
+
+
+def test_the_library_goes_with_the_bambulab_id_too(owner, server):
+    server.fields = BAMBU_ID_ON
+    make(owner, "/api/filament-library", {**GREY, "filament_id": "10101"})
+    push(owner)
+    assert server.created[1][1]["extra"] == {"bambulab_id": '"10101"'}
+
+
+def test_a_roll_keeps_a_bambulab_id_of_at_most_20_characters(owner):
+    roll = make(owner, "/api/spools", {"brand": "Bambu Lab", "material": "PLA", "colour": "Black", "roll_weight_g": 1000, "price": 15, "remaining_g": 1000,
+                                       "filament_id": "10101"})
+    assert roll["filament_id"] == "10101"
+    assert owner.patch(f"/api/spools/{roll['id']}", json={"filament_id": "10102"}, headers=H).get_json()["filament_id"] == "10102"
+    assert owner.post("/api/spools", json={"brand": "x", "roll_weight_g": 1, "price": 1, "remaining_g": 1, "filament_id": "x" * 21}, headers=H).status_code == 400
+
+
+# --- an invoice that puts rolls in the stock, and on to Spoolman ------------------------------------------------------
+
+def invoice_rolls(client, only=None, **body):
+    """Read the synthetic Bambu Lab invoice and apply it with as many rolls as were bought on each line (or on the colours named)."""
+    from tests.bambu_invoices import invoice_pdf
+    from tests.test_filament_library import upload
+    lines = upload(client, invoice_pdf()).get_json()["lines"]
+    lines = [{**line, "rolls": line["quantity"]} if only is None or line["colour"] in only else line for line in lines]
+    return client.post("/api/filament-library/invoice/apply", json={"order_number": "EN000000000000000001", "lines": lines, **body}, headers=H)
+
+
+def test_invoice_rolls_are_pushed_as_new_spools_and_linked(owner, server, shop):
+    res = invoice_rolls(owner).get_json()
+    assert (res["rolls"], res["spoolman"]["pushed"], res["spoolman"]["created"]) == (4, 4, 4) and "error" not in res["spoolman"]
+    filaments = [body for path, body in server.created if path == "/filament"]
+    assert sorted((f["name"], f["material"]) for f in filaments) == [("Gray", "PLA Basic"), ("Plum", "PLA Matte"), ("Red", "PLA Basic")]       # three filaments for four rolls
+    assert len(server.made) == 4
+    made = rolls(owner)
+    assert sorted(made) == [500, 501, 502, 503] and all(r["notes"].startswith("Bambu Lab bestelling EN000000000000000001") for r in made.values())
+    assert len(owner.get("/api/spools").get_json()) == 4
+    done = sync(owner).get_json()                                                                  # the spools come back as the rolls that made them
+    assert (done["created"], done["linked"], len(owner.get("/api/spools").get_json())) == (0, 0, 4)
+    red = [r for r in rolls(owner).values() if r["colour"] == "Red"]
+    assert [(r["product_type"], r["material"], r["filament_id"]) for r in red] == [("Basic", "PLA", "10200")] * 2      # "PLA Basic" read back as material and type
+
+
+def test_the_bambulab_id_of_an_invoice_roll_goes_to_spoolman(owner, server, shop):
+    server.fields = BAMBU_ID_ON
+    invoice_rolls(owner)
+    ids = {body["name"]: body["extra"] for path, body in server.created if path == "/filament"}
+    assert ids == {"Gray": {"bambulab_id": '"10103"'}, "Red": {"bambulab_id": '"10200"'}, "Plum": {"bambulab_id": '"11204"'}}
+
+
+def test_a_new_invoice_roll_is_never_linked_to_an_old_spool_of_the_same_filament(owner, server, shop):
+    server.vendors = [{"id": 5, "name": "Bambu Lab"}]
+    server.filaments = [{"id": 9, "name": "Red", "material": "PLA Basic", "article_number": "43000000000004", "vendor": server.vendors[0]}]
+    server.spools = [{"id": 1, "archived": False, "price": 10.0, "remaining_weight": 210.0, "initial_weight": 1000.0, "used_weight": 790.0, "comment": "",
+                      "location": None, "filament": server.filaments[0]}]                          # an old, half-used spool that no roll here is yet
+    res = invoice_rolls(owner, only={"Red"}).get_json()
+    assert (res["rolls"], res["spoolman"]["created"], res["spoolman"]["linked"], len(server.made)) == (2, 2, 0, 2)
+    assert 1 not in rolls(owner)                                                                   # the old spool is not one of them
+    sync(owner)
+    assert sorted(r["remaining_g"] for r in rolls(owner).values()) == ["1000.0", "1000.0", "210.0"]
+
+
+def test_a_failed_push_keeps_the_rolls_here(owner, server, shop):
+    server.down = True
+    res = invoice_rolls(owner)
+    assert res.status_code == 200
+    answer = res.get_json()
+    assert answer["rolls"] == 4 and answer["spoolman"]["pushed"] == 0 and answer["spoolman"]["error"]
+    assert len(owner.get("/api/spools").get_json()) == 4 and not rolls(owner)                      # here, typed in as they are, not linked
+    server.down = False
+    assert push_rolls(owner).get_json()["created"] == 4                                            # and *Rollen naar Spoolman* does it later
+
+
+def test_only_the_rolls_of_the_invoice_are_pushed(owner, server, shop):
+    hand_roll(owner, colour="Zwart", barcode="2")                                                  # a roll typed in before, waiting for *Rollen naar Spoolman*
+    invoice_rolls(owner)
+    assert len(server.made) == 4 and len(owner.get("/api/spools").get_json()) == 5
+    assert push_rolls(owner).get_json()["created"] == 1
+
+
+def test_nothing_goes_to_spoolman_for_somebody_who_is_no_administrator_or_without_spoolman(app, owner, server, shop):
+    member = join_with_passkey(app, owner)
+    res = invoice_rolls(member).get_json()
+    assert res["rolls"] == 4 and res["spoolman"] is None and server.created == [] and server.made == []
+    server.spools = []
+    server.down = True
+    assert invoice_rolls(owner, only={"Red"}).get_json()["spoolman"]["error"]                      # an administrator is told when it fails, nobody else
+
+
+def test_without_spoolman_the_invoice_rolls_stay_here(owner, stand_in, shop):
+    res = invoice_rolls(owner).get_json()
+    assert res["rolls"] == 4 and res["spoolman"] is None and stand_in.created == []
+
+
+def test_a_type_without_a_material_stays_in_the_name_and_is_never_a_material(owner, server):
+    make(owner, "/api/filament-library", {"brand": "Bambu Lab", "product_type": "Matte", "colour": "Black", "roll_weight_g": 1000, "diameter_mm": "1.75"})
+    push(owner)
+    made = server.created[1][1]
+    assert made["name"] == "Matte Black" and "material" not in made                          # nothing to put "Matte" behind

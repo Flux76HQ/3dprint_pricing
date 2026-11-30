@@ -23,6 +23,10 @@ shown next to the locations of the spools): that is where a group without a roll
 a group renamed here is renamed on it and a group deleted here (only an empty one is) is taken off it, so the two never disagree; nothing is read from it.
 The labels Spoolman prints (a QR code with `WEB+SPOOLMAN:S-<id>`, or the address of the spool's page) name one spool: `scanned_spool` reads them.
 
+A filament in Spoolman is "material + type" with the colour alone as its name ("PLA Matte" / "Black"), and a roll here keeps material, type and colour apart
+(`split_material`, `join_material`, `filament_of`, `to_roll`); the Bambu Lab ID goes to and from Spoolman's own field `bambulab_id` (`id_field`, `_id_extra`),
+which the app never makes. The invoice import puts its new rolls on as new spools (`push_rolls(only=..., link=False)`).
+
 The address is configuration, never taken from a request. Nothing is followed on a redirect, every answer is capped in size, and Spoolman's
 data is validated and clamped before it reaches a column (a malformed spool is skipped and counted, never fatal). The library
 (`filament_library`) is not touched by any of this.
@@ -56,7 +60,12 @@ MAX_BYTES = 20 * 1024 * 1024            # one page of spools is far below this; 
 TIMEOUT = (5, 20)                       # connect, read: the screen waits for a sync, so it must end
 HEX = re.compile(r"^[0-9a-f]{6}$")
 MIRRORED = ("brand", "product_type", "material", "colour", "colour_hex", "roll_weight_g", "price", "remaining_g", "barcode", "diameter_mm",
-            "print_temp_c", "bed_temp_c", "notes", "archived")        # everything but `notify_low`, which is the app's own setting
+            "print_temp_c", "bed_temp_c", "notes", "archived", "filament_id")        # everything but `notify_low`, which is the app's own setting; `filament_id` only when Spoolman has one
+# A filament in Spoolman is "material + type" with the colour as its name ("PLA Matte" / "Black"); here a roll keeps material, type and colour apart, so a sliced
+# file still finds its roll by material and colour. The base materials below are what `split_material` recognises at the start of Spoolman's material.
+BASE_MATERIAL = re.compile(r"^(?:PLA|PETG|PET|ABS|ASA|TPU|PAHT|PPA|PPS|PVA|HIPS|PA\d*|PC)(?:[-+][A-Za-z0-9]*)?(?=\s|$)", re.IGNORECASE)
+EXTRA_ID = "bambulab_id"                 # the field Spoolman itself has for the Bambu Lab filament ID (the app never makes it)
+ID_MAX = 20                              # what a roll's `filament_id` may hold
 
 
 class SpoolmanError(Exception):
@@ -265,10 +274,71 @@ def add_locations(names) -> int:
     return len(added)
 
 
+def split_material(text) -> tuple[str, str]:
+    """Spoolman's material as a roll's (material, type): 'PLA Matte' is ('PLA', 'Matte'). Only a material that starts with a known base material
+    (`BASE_MATERIAL`, with a suffix such as `+` or `-CF`) and has more after it is split; anything else is all material and has no type. Spaces are
+    single, so `join_material` gives the same text back."""
+    words = " ".join(str(text or "").split())
+    found = BASE_MATERIAL.match(words)
+    if not found or found.end() == len(words):
+        return words, ""
+    return words[:found.end()], words[found.end():].strip()
+
+
+def join_material(material, product_type) -> str:
+    """What `split_material` takes apart: the material and the type, one space between."""
+    return " ".join(part for part in (" ".join(str(material or "").split()), " ".join(str(product_type or "").split())) if part)
+
+
+def _extra_text(holder) -> str:
+    """The Bambu Lab ID that a spool or filament of Spoolman holds in its field `bambulab_id`: Spoolman keeps a field's value as JSON text (a string
+    holds `"10101"`), and a value that is not JSON is taken as it is. Empty for none."""
+    extra = holder.get("extra") if isinstance(holder, dict) else None
+    raw = extra.get(EXTRA_ID) if isinstance(extra, dict) else None
+    if not isinstance(raw, str):
+        return ""
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        value = raw
+    return _text(value, ID_MAX) if isinstance(value, (str, int)) and not isinstance(value, bool) else ""
+
+
+def id_field() -> "tuple[str, str] | None":
+    """Where Spoolman has the field `bambulab_id`: (the entity it is on, `filament` or `spool`, and the field's type), or None when it has it on neither
+    or cannot say. The app never makes the field: it is the owner's. The filament comes first because the ID belongs to a colour, not to a roll."""
+    for entity in ("filament", "spool"):
+        try:
+            _, fields = _json("GET", f"/field/{entity}")
+        except SpoolmanError:
+            continue
+        found = next((f for f in fields if isinstance(f, dict) and f.get("key") == EXTRA_ID), None) if isinstance(fields, list) else None
+        if found:
+            return entity, str(found.get("field_type") or "text")
+    return None
+
+
+def _id_extra(where: "tuple[str, str] | None", entity: str, value) -> dict:
+    """The `extra` of a new filament or spool that carries this ID: {} when the field is on the other entity, when there is no ID, or when the field's
+    type cannot hold it (a number field and an ID that is not a number)."""
+    value = str(value or "").strip()[:ID_MAX]
+    if not where or where[0] != entity or not value:
+        return {}
+    if where[1] == "text":
+        return {"extra": {EXTRA_ID: json.dumps(value)}}
+    if where[1] == "integer" and value.isdigit():
+        return {"extra": {EXTRA_ID: json.dumps(int(value))}}
+    return {}
+
+
 def to_roll(spool: dict) -> dict:
-    """The columns of a roll from one spool of Spoolman. Spoolman's *filament* is what our roll calls brand/material/colour, its *name* is the
-    colour, its *article number* is the barcode (what groups the rolls of one kind), and a price on the spool beats the filament's."""
+    """The columns of a roll from one spool of Spoolman. Spoolman's *filament* is what our roll calls brand/material/type/colour: its *material* is the roll's
+    material and type ("PLA Matte", `split_material`), its *name* is the colour, its *article number* is the barcode (what groups the rolls of one kind),
+    and a price on the spool beats the filament's. The Bambu Lab ID (`filament_id`) is only there when Spoolman holds one (the spool's, else the filament's),
+    so a sync never blanks the one kept here."""
     filament = spool.get("filament") if isinstance(spool.get("filament"), dict) else {}
+    material, product_type = split_material(filament.get("material"))
+    bambu_id = _extra_text(spool) or _extra_text(filament)
     vendor = filament.get("vendor") if isinstance(filament.get("vendor"), dict) else {}
     weight = next((w for w in (_dec(spool.get("initial_weight"), "0.1"), _dec(filament.get("weight"), "0.1")) if w and w > 0), Decimal("1000.0"))
     left = _dec(spool.get("remaining_weight"), "0.1")
@@ -277,8 +347,8 @@ def to_roll(spool: dict) -> dict:
     price = next((p for p in (_dec(spool.get("price"), "0.01"), _dec(filament.get("price"), "0.01")) if p is not None and p >= 0), Decimal("0.00"))
     diameter = _dec(filament.get("diameter"), "0.01")
     colour = _text(filament.get("color_hex"), 7).lstrip("#").lower()
-    return {
-        "brand": _text(vendor.get("name"), 100) or "Spoolman", "product_type": "", "material": _text(filament.get("material"), 40),
+    roll = {
+        "brand": _text(vendor.get("name"), 100) or "Spoolman", "product_type": product_type[:60], "material": material[:40],
         "colour": _text(filament.get("name"), 40), "colour_hex": f"#{colour}" if HEX.match(colour) else "",
         "roll_weight_g": min(weight, Decimal("99999999.9")), "price": min(price, Decimal("9999999999.99")),
         "remaining_g": min(max(left, Decimal(0)), Decimal("99999999.9")), "barcode": _text(filament.get("article_number"), 100),
@@ -286,6 +356,9 @@ def to_roll(spool: dict) -> dict:
         "print_temp_c": _temp(filament.get("settings_extruder_temp"), 500), "bed_temp_c": _temp(filament.get("settings_bed_temp"), 200),
         "notes": _text(spool.get("comment"), 1000), "archived": bool(spool.get("archived")),
     }
+    if bambu_id:
+        roll["filament_id"] = bambu_id
+    return roll
 
 
 def _differs(row: dict, values: dict) -> bool:
@@ -449,13 +522,16 @@ def _density(material: str) -> float:
 
 
 def filament_of(entry: dict) -> dict:
-    """The Spoolman filament for a library entry: the colour (with the type before it, as SpoolmanDB names them) is the name, the barcode
-    (else the SKU) the article number, and the reference price, excl. VAT as everywhere in this app, the price. The reverse of `to_roll`.
+    """The Spoolman filament for a library entry: the material with the type after it ("PLA Matte", `join_material`) is the material, the colour alone
+    is the name ("Black"), the barcode (else the SKU) the article number, and the reference price, excl. VAT as everywhere in this app, the price. The
+    reverse of `to_roll`. (Before this the type went in front of the colour in the name, with the plain material; `_same` still knows a filament that way.)
     An entry or roll that was picked from SpoolmanDB (`spoolmandb_id`) says so (`external_id`, which is what that field of Spoolman is for)
     and brings what SpoolmanDB measured: the density, and the weight of an empty spool, which Spoolman needs to work out what is left
     from a weighing; without it the density is a rough value per material and there is no spool weight."""
-    name = " ".join(x for x in (entry["product_type"], entry["colour"]) if x)[:64]
-    material = entry["material"][:64]
+    if entry["material"]:
+        name, material = entry["colour"][:64], join_material(entry["material"], entry["product_type"])[:64]
+    else:                                                      # no material to put the type behind: it stays in front of the colour, or Spoolman would call the type a material
+        name, material = " ".join(x for x in (entry["product_type"], entry["colour"]) if x)[:64], ""
     source_id = str(entry.get("spoolmandb_id") or "")
     source = spoolmandb.find(source_id) if source_id else None
     body = {"name": name, "material": material, "price": float(entry["price"]) if entry["price"] is not None else None,
@@ -479,8 +555,13 @@ def _same(filament: dict, vendor: str, wanted: dict) -> bool:
     article = wanted.get("article_number")
     if article and str(filament.get("article_number") or "").strip().lower() == article.lower():
         return True
-    return (bool(wanted.get("name")) and same_name(filament.get("name"), wanted["name"])
-            and str(filament.get("material") or "").strip().lower() == wanted.get("material", "").lower())
+    material, wanted_material = str(filament.get("material") or "").strip().lower(), wanted.get("material", "").lower()
+    if not wanted.get("name"):
+        return False
+    if same_name(filament.get("name"), wanted["name"]) and material == wanted_material:
+        return True
+    base, kind = split_material(wanted.get("material", ""))                  # the form the app made before the type moved into the material: "Matte Black" / "PLA"
+    return bool(kind) and same_name(filament.get("name"), f"{kind} {wanted['name']}") and material == base.lower()
 
 
 class Catalogue:
@@ -494,8 +575,9 @@ class Catalogue:
     def find(self, brand: str, wanted: dict) -> "dict | None":
         return next((f for f in self.known if _same(f, brand, wanted)), None)
 
-    def ensure(self, brand: str, wanted: dict, *, dry_run: bool) -> tuple["int | None", bool, bool]:
-        """The id of the filament (None in a dry run that would create it), and whether a vendor and a filament had to be made for it."""
+    def ensure(self, brand: str, wanted: dict, *, dry_run: bool, extra: "dict | None" = None) -> tuple["int | None", bool, bool]:
+        """The id of the filament (None in a dry run that would create it), and whether a vendor and a filament had to be made for it. `extra` is what
+        a filament that is made carries besides `wanted` (the Bambu Lab ID, `_id_extra`); a filament that is found is left as it is."""
         found = self.find(brand, wanted)
         if found:
             return found["id"], False, False
@@ -504,7 +586,7 @@ class Catalogue:
             self.vendors[brand.lower()] = 0 if dry_run else _json("POST", "/vendor", json={"name": brand})[1]["id"]
         made_id = None
         if not dry_run:
-            made = _json("POST", "/filament", json={**wanted, "vendor_id": self.vendors[brand.lower()]})[1]
+            made = _json("POST", "/filament", json={**wanted, **(extra or {}), "vendor_id": self.vendors[brand.lower()]})[1]
             if not isinstance(made, dict) or not isinstance(made.get("id"), int):
                 raise SpoolmanError("spoolman.bad_reply", retry=False)
             made_id = made["id"]
@@ -518,6 +600,7 @@ def push_library(entries: list, *, dry_run: bool) -> dict:
     creates filaments, not spools: a spool is a roll on the shelf (see `push_rolls`, or add one in Spoolman and let a sync bring it).
     `entries` are the library's rows, read by the caller: this only talks to Spoolman, so no transaction is open meanwhile."""
     catalogue = Catalogue()
+    where = id_field() if any(str(e.get("filament_id") or "").strip() for e in entries) else None         # where the owner's field for the Bambu Lab ID is, if anywhere
     created = existing = skipped = new_vendors = left = 0
     for entry in entries:
         brand = entry["brand"].strip()[:64]
@@ -531,28 +614,32 @@ def push_library(entries: list, *, dry_run: bool) -> dict:
         if created >= MAX_CREATED:
             left += 1
             continue
-        _, new_vendor, _ = catalogue.ensure(brand, wanted, dry_run=dry_run)
+        _, new_vendor, _ = catalogue.ensure(brand, wanted, dry_run=dry_run, extra=_id_extra(where, "filament", entry.get("filament_id")))
         created += 1
         new_vendors += new_vendor
     return {"created": created, "existing": existing, "vendors": new_vendors, "skipped": skipped, "left": left}
 
 
-def push_rolls(*, dry_run: bool) -> dict:
+def push_rolls(*, dry_run: bool, only: "set | None" = None, link: bool = True) -> dict:
     """Make a spool in Spoolman of every roll typed in here (not archived, not yet from Spoolman) and link the roll to it, so the next sync
     updates it instead of adding a second one. A roll that Spoolman already has as a spool (one no roll here is linked to, of the same
     filament by `_same`) is linked to that spool (`linked`) and nothing is made: a second spool would come back as a second roll. The
     filament is found in Spoolman, or made, the way `push_library` does. Each roll is its own short transaction while the whole run holds
     the sync's lock: the link is committed as soon as the spool exists, so a failure half way never leaves a spool in Spoolman that a
-    second run would make again."""
+    second run would make again. `only` limits the run to these roll ids (the rolls an invoice just made); `link` off never links a roll to a spool that
+    no roll is yet, so every roll becomes a new spool (a new full roll must not be taken for an old, half-used spool of the same filament)."""
     with named_lock(pool(), LOCK):
         spools, _ = fetch_spools()
         with pool().connection() as conn:
             typed = conn.execute("SELECT * FROM filament_spools WHERE spoolman_id IS NULL AND NOT archived ORDER BY created_at, id").fetchall()
             taken = {r["spoolman_id"] for r in conn.execute("SELECT spoolman_id FROM filament_spools WHERE spoolman_id IS NOT NULL").fetchall()}
+        if only is not None:
+            typed = [r for r in typed if str(r["id"]) in only]
         ids = [r["id"] for r in typed]
         free = {s["id"]: s for s in spools if not s.get("archived") and s["id"] not in taken}           # the spools that no roll here is yet
-        twins = {roll_id: free[spool_id] for spool_id, roll_id in _twins(list(free.values()), typed).items()}
+        twins = {roll_id: free[spool_id] for spool_id, roll_id in _twins(list(free.values()), typed).items()} if link else {}
         catalogue = Catalogue()
+        where = id_field() if any(str(r["filament_id"] or "").strip() for r in typed) else None       # where the owner's field for the Bambu Lab ID is, if anywhere
         done = {"created": 0, "linked": 0, "filaments": 0, "vendors": 0, "skipped": 0, "left": 0}
         for roll_id in ids:
             with pool().connection() as conn:
@@ -573,7 +660,7 @@ def push_rolls(*, dry_run: bool) -> dict:
             if done["created"] >= MAX_CREATED:
                 done["left"] += 1
                 continue
-            filament_id, new_vendor, new_filament = catalogue.ensure(brand, wanted, dry_run=dry_run)
+            filament_id, new_vendor, new_filament = catalogue.ensure(brand, wanted, dry_run=dry_run, extra=_id_extra(where, "filament", roll["filament_id"]))
             done["created"] += 1
             done["vendors"] += new_vendor
             done["filaments"] += new_filament
@@ -581,7 +668,8 @@ def push_rolls(*, dry_run: bool) -> dict:
                 continue
             weight = roll["roll_weight_g"]
             body = {"filament_id": filament_id, "initial_weight": float(weight), "remaining_weight": float(min(roll["remaining_g"], weight)),
-                    "price": float(roll["price"]), "comment": roll["notes"][:1024], "location": roll["group_name"][:LOCATION_MAX]}      # the group is the spool's location
+                    "price": float(roll["price"]), "comment": roll["notes"][:1024], "location": roll["group_name"][:LOCATION_MAX],      # the group is the spool's location
+                    **_id_extra(where, "spool", roll["filament_id"])}
             made = _json("POST", "/spool", json={k: v for k, v in body.items() if v != ""})[1]
             if not isinstance(made, dict) or not isinstance(made.get("id"), int):
                 raise SpoolmanError("spoolman.bad_reply", retry=False)

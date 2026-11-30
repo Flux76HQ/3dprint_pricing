@@ -81,6 +81,18 @@ def _excl(amount_incl: Decimal, vat_pct: Decimal) -> Decimal:
     return (amount_incl / (1 + vat_pct / 100)).quantize(CENT, ROUND_HALF_UP)
 
 
+def paid_each(subtotal, quantity, vat_pct) -> Decimal:
+    """What one roll of a line cost, excl. VAT: the line's subtotal (incl. VAT, after the discount) over the quantity, the VAT taken out, to cents. The
+    stock's price of a roll is this, not the list price the library keeps."""
+    try:
+        count = int(quantity)
+        if count < 1:
+            raise ValueError
+        return _excl(money(str(subtotal)) / count, money(str(vat_pct)))
+    except (ValueError, TypeError):
+        raise Localized("bambu.err_unreadable") from None
+
+
 def _parts(buf: list[str]) -> tuple[str, str, str]:
     """(name, SKU, variant) from the rows above an item's numbers; a SKU is cut at a hyphen, a variant at a space."""
     name, sku, variant, target = [], [], [], None
@@ -119,6 +131,7 @@ def _line(buf: list[str], numbers: tuple) -> "dict | None":
     return {"brand": BRAND, "material": material, "product_type": product_type, "colour": colour, "filament_id": code, "sku": sku,
             "refill": refill, "roll_weight_g": str(weight), "diameter_mm": str(diameter), "quantity": quantity, "vat_pct": str(vat_pct),
             "price": str(_excl(money(price), vat_pct)),                    # the list price per roll, excl. VAT: the library's reference
+            "paid": str(paid_each(money(subtotal), quantity, vat_pct)),    # what a roll cost, excl. VAT, after the discount: the stock's price
             "discount": str(money(discount)), "subtotal": str(money(subtotal)), "name": name}
 
 

@@ -149,18 +149,17 @@ def test_a_file_that_is_no_bambu_invoice_is_refused_with_a_reason(owner, content
     assert owner.post("/api/filament-library/invoice", headers=H).status_code == 400            # no file at all
 
 
-def test_applying_an_invoice_fills_the_library_and_leaves_the_shelf_alone(owner):
+def test_applying_an_invoice_without_rolls_fills_the_library_and_leaves_the_shelf_alone(owner):
+    """A line that does not ask for rolls (`rolls` absent or 0) is only the library, as before; the rolls are `test_invoice_stock.py`."""
     owner.post("/api/spools", json={"brand": "Mijn", "roll_weight_g": 1000, "price": 5, "remaining_g": 300}, headers=H)
     lines = lines_of(owner)
-    for line in lines:
-        line["rolls"], line["paid_price"] = 5, "1.00"                 # what an older screen may still send: never acted on
+    lines[0]["rolls"] = 0
     res = owner.post("/api/filament-library/invoice/apply", json={"order_number": "EN000000000000000001", "lines": lines}, headers=H).get_json()
-    assert (res["added"], res["updated"], res["unchanged"]) == (3, 0, 0) and "rolls" not in res
+    assert (res["added"], res["updated"], res["unchanged"], res["rolls"], res["spoolman"]) == (3, 0, 0, 0, None)
     entries = {e["colour"]: e for e in library(owner)}
     assert entries["Red"]["price"] == "21.84" and entries["Red"]["filament_id"] == "10200" and entries["Gray"]["refill"] is True      # the colours are stored in English
     assert [r["brand"] for r in owner.get("/api/spools").get_json()] == ["Mijn"]            # not one roll was made from the invoice
     assert owner.get("/api/spools/stock").get_json()["groups"][0]["remaining_g"] == "300.0"
-
 
 
 def test_applying_to_a_known_filament_only_brings_the_new_price_and_keeps_what_you_entered(owner):

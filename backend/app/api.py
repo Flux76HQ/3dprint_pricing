@@ -173,6 +173,7 @@ RESOURCES = {
         "price": number("f.roll_price"),
         "remaining_g": number("f.remaining"),
         "barcode": text("f.barcode", required=False, max_len=100),
+        "filament_id": text("f.filament_id", required=False, max_len=20),
         "diameter_mm": number("f.diameter", strict=True, maximum=5),
         "print_temp_c": optional_int("f.print_temp", minimum=0, maximum=500),
         "bed_temp_c": optional_int("f.bed_temp", minimum=0, maximum=200),
@@ -486,6 +487,18 @@ def propagate_spool(spool_id):
     return jsonify({"updated": len(done)})
 
 
+def insert_rolls(conn, values: dict, count: int) -> list[dict]:
+    """`count` identical rolls from these validated values, inside the caller's writing transaction: the first takes over the notification its kind
+    already has (`_share_notify`) and the others, being the same kind, take what it ended with. Used by a scanned delivery and by the invoice import."""
+    cols, marks = ", ".join(values), ", ".join(["%s"] * len(values))
+    first = conn.execute(f"INSERT INTO filament_spools ({cols}) VALUES ({marks}) RETURNING *", tuple(values.values())).fetchone()
+    first = _share_notify(conn, first, explicit=False, creating=True)
+    values = {**values, "notify_low": first["notify_low"]}
+    cols, marks = ", ".join(values), ", ".join(["%s"] * len(values))
+    return [first] + [conn.execute(f"INSERT INTO filament_spools ({cols}) VALUES ({marks}) RETURNING *", tuple(values.values())).fetchone()
+                      for _ in range(count - 1)]
+
+
 # --- adding rolls by scanning their barcodes ------------------------------------
 
 # One delivery at a time: a request with more is refused, so one transaction never holds the write lock for long.
@@ -559,17 +572,11 @@ def add_spools_by_barcode():
             values = _validated(fields, values, partial=False)
             if group_id is not None:
                 values["group_id"] = group_id
-            cols, marks = ", ".join(values), ", ".join(["%s"] * len(values))
-            first = conn.execute(f"INSERT INTO filament_spools ({cols}) VALUES ({marks}) RETURNING *", tuple(values.values())).fetchone()
-            first = _share_notify(conn, first, explicit=False, creating=True)       # takes over the notification its kind already has
-            values["notify_low"] = first["notify_low"]                    # the other rolls of this line are the same kind
-            cols, marks = ", ".join(values), ", ".join(["%s"] * len(values))
-            created.append(first)
-            created += [conn.execute(f"INSERT INTO filament_spools ({cols}) VALUES ({marks}) RETURNING *", tuple(values.values())).fetchone()
-                        for _ in range(count - 1)]
+            made = insert_rolls(conn, values, count)
+            created += made
             if body.get("add_to_library") is True:                        # as the roll form does: the filament goes in the library when it is not there yet
                 from . import filament_library                          # imported here: that module imports this one
-                filament_library.add_roll(conn, first)
+                filament_library.add_roll(conn, made[0])
     stock_changed()
     return jsonify({"created": len(created), "rolls": [_serialise({**row, "group_name": group}) for row in created]}), 201
 

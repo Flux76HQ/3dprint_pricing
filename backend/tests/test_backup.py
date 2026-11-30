@@ -49,7 +49,7 @@ def fill(owner):
                                           "print_temp_c": 220, "price": "19.32"})
     spool = make(owner, "/api/spools", {"brand": "Bambu Lab", "product_type": "Matte", "material": "PLA", "colour": "Black",
                                          "roll_weight_g": 1000, "price": "19.99", "remaining_g": 640, "barcode": "6975337030001",
-                                         "print_temp_c": 220, "colour_hex": "#222222", "notes": "kast"})
+                                         "print_temp_c": 220, "colour_hex": "#222222", "notes": "kast", "filament_id": "10101"})      # the Bambu Lab ID comes back too
     make(owner, "/api/spools", {"brand": "Bambu Lab", "product_type": "Matte", "roll_weight_g": 1000, "price": 25, "remaining_g": 1000,
                                 "barcode": "6975337030001"})
     payload = sheet_payload(spool["id"])
@@ -142,6 +142,7 @@ def test_the_download_is_a_json_attachment_with_every_section(owner):
     assert doc["format"] == "printpricing-backup" and doc["format_version"] == 7 and doc["app_version"]
     assert [len(doc[k]) for k in ("printers", "tariffs", "packaging", "parts", "accessories", "filament_library", "spools", "projects")] == [1, 1, 1, 1, 1, 1, 2, 1]
     assert doc["preferences"]["theme"] == "dark" and doc["includes_files"] is False and "files" not in doc
+    assert [roll["filament_id"] for roll in doc["spools"]] == ["10101", ""]                  # the Bambu Lab ID of a roll is in the file; none is empty
 
 
 def test_the_backup_is_written_row_by_row_and_reads_the_same(owner, monkeypatch):
