@@ -235,7 +235,7 @@ def test_a_filament_spoolman_lacks_is_made_with_its_source(owner, server):
     make(owner, "/api/filament-library", {**GEEL, "colour": "Matte Charcoal", "product_type": "", "spoolmandb_id": CHARCOAL})
     assert push(owner).get_json()["created"] == 2
     made = {body["name"]: body for path, body in server.created if path == "/filament"}
-    assert "external_id" not in made["Basic Rood"] and made["Basic Rood"]["density"] == 1.24
+    assert "external_id" not in made["Rood"] and made["Rood"]["density"] == 1.24 and made["Rood"]["material"] == "PLA Basic"          # the type is in the material, the name is the colour
     assert (made["Matte Charcoal"]["external_id"], made["Matte Charcoal"]["density"], made["Matte Charcoal"]["spool_weight"]) == (CHARCOAL, 1.31, 250)
 
 
