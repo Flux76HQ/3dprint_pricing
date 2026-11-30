@@ -49,7 +49,7 @@ def fill(owner):
                                           "print_temp_c": 220, "price": "19.32"})
     spool = make(owner, "/api/spools", {"brand": "Bambu Lab", "product_type": "Matte", "material": "PLA", "colour": "Black",
                                          "roll_weight_g": 1000, "price": "19.99", "remaining_g": 640, "barcode": "6975337030001",
-                                         "print_temp_c": 220, "colour_hex": "#222222", "notes": "kast", "filament_id": "10101"})      # the Bambu Lab ID comes back too
+                                         "print_temp_c": 220, "colour_hex": "#222222", "notes": "kast"})
     make(owner, "/api/spools", {"brand": "Bambu Lab", "product_type": "Matte", "roll_weight_g": 1000, "price": 25, "remaining_g": 1000,
                                 "barcode": "6975337030001"})
     payload = sheet_payload(spool["id"])
@@ -142,7 +142,6 @@ def test_the_download_is_a_json_attachment_with_every_section(owner):
     assert doc["format"] == "printpricing-backup" and doc["format_version"] == 7 and doc["app_version"]
     assert [len(doc[k]) for k in ("printers", "tariffs", "packaging", "parts", "accessories", "filament_library", "spools", "projects")] == [1, 1, 1, 1, 1, 1, 2, 1]
     assert doc["preferences"]["theme"] == "dark" and doc["includes_files"] is False and "files" not in doc
-    assert [roll["filament_id"] for roll in doc["spools"]] == ["10101", ""]                  # the Bambu Lab ID of a roll is in the file; none is empty
 
 
 def test_the_backup_is_written_row_by_row_and_reads_the_same(owner, monkeypatch):
@@ -186,6 +185,22 @@ def test_restoring_brings_back_exactly_what_was_backed_up_including_the_links_be
     full = owner.get(f"/api/projects/{project['id']}").get_json()
     assert full["data"]["filament"][0]["spool_id"] == before["spools"][0]["id"] or full["data"]["filament"][0]["spool_id"] in {s["id"] for s in before["spools"]}
     assert Decimal(full["totals"]["cost_price"]) > 0
+
+
+def test_the_bambu_lab_id_of_a_roll_is_in_the_backup_and_comes_back(owner):
+    """Not in `fill()`: that is also what the one-off PostgreSQL import is tested with, and the schema it reads (an old release's) has no such column."""
+    roll = make(owner, "/api/spools", {"brand": "Bambu Lab", "material": "PLA", "colour": "Black", "roll_weight_g": 1000, "price": 15, "remaining_g": 900,
+                                       "filament_id": "10101"})
+    make(owner, "/api/spools", {"brand": "Mijn", "roll_weight_g": 1000, "price": 5, "remaining_g": 300})
+    doc = backup(owner).get_json()
+    assert {r["id"]: r["filament_id"] for r in doc["spools"]}[roll["id"]] == "10101" and sorted(r["filament_id"] for r in doc["spools"]) == ["", "10101"]
+    wipe(owner)
+    assert post(owner, "/api/backup/restore", doc).status_code == 200
+    assert {r["id"]: r["filament_id"] for r in owner.get("/api/spools").get_json()}[roll["id"]] == "10101"
+    old = {**doc, "spools": [{k: v for k, v in r.items() if k != "filament_id"} for r in doc["spools"]]}          # a backup from before the field
+    wipe(owner)
+    assert post(owner, "/api/backup/restore", old).status_code == 200
+    assert {r["filament_id"] for r in owner.get("/api/spools").get_json()} == {""}
 
 
 def test_the_links_of_a_model_come_back_with_their_kind_and_name(owner):
