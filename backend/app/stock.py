@@ -101,13 +101,14 @@ def groups(rows) -> list[dict]:
         key = kinds.key(row)
         group = found.setdefault(key, {
             "key": key, "brand": row["brand"], "product_type": row["product_type"] or "", "material": row["material"] or "", "colour": row["colour"] or "",
-            "colour_hex": row["colour_hex"] or "", "barcode": "", "barcodes": [], "rolls": [], "spool_ids": [], "remaining_g": Decimal(0),
+            "colour_hex": row["colour_hex"] or "", "barcode": "", "barcodes": [], "bambulab_id": "", "rolls": [], "spool_ids": [], "remaining_g": Decimal(0),
             "notify_low": False, "groups": [], "by_group": {}})
         if _code(row) and _code(row) not in group["barcodes"]:
             group["barcodes"].append(_code(row))                                         # every barcode of the kind: a refill and a roll with spool have one each
         group["spool_ids"].append(str(row["id"]))                                     # every roll of the kind, the empty ones too
         group["notify_low"] = group["notify_low"] or bool(row["notify_low"])
         group["colour_hex"] = group["colour_hex"] or row["colour_hex"] or ""          # the first roll that has a colour gives the kind its colour
+        group["bambulab_id"] = group["bambulab_id"] or (row["bambulab_id"] or "").strip()      # and the first that has a Bambu Lab ID gives it that (`api._stock` asks the library for a kind with none)
         name = (row["group_name"] or "").strip() if "group_name" in row.keys() else ""
         here = group["by_group"].setdefault(name.lower(), {"group": name, "rolls": [], "remaining_g": Decimal(0)})
         if name and name not in group["groups"]:
@@ -134,7 +135,7 @@ def groups(rows) -> list[dict]:
 
 def fetch(conn, barcode: str | None = None):
     """The rolls that count as stock (not archived), optionally only those with this barcode."""
-    sql = ("SELECT s.id, s.brand, s.product_type, s.material, s.colour, s.colour_hex, s.barcode, s.diameter_mm, s.roll_weight_g, s.remaining_g, s.notify_low, s.bambu_id, "
+    sql = ("SELECT s.id, s.brand, s.product_type, s.material, s.colour, s.colour_hex, s.barcode, s.diameter_mm, s.roll_weight_g, s.remaining_g, s.notify_low, s.bambu_id, s.bambulab_id, "
            "COALESCE(g.name, '') AS group_name FROM filament_spools s LEFT JOIN filament_groups g ON g.id = s.group_id WHERE NOT s.archived")
     params: tuple = ()
     if barcode is not None:

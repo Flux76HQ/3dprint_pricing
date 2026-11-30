@@ -396,11 +396,27 @@ for _path, (_table, _fields, _order) in RESOURCES.items():
     _register(_path, _table, _fields, _order)
 
 
+def _bambulab_ids(conn, groups: list[dict]) -> None:
+    """A kind in stock whose rolls have no Bambu Lab ID (a roll from before the field, or typed without) takes the one the library knows for that filament
+    (`filament_library.id_for`: Bambu Lab only, by one of the kind's barcodes or by brand, material, type and colour, and none when the library is not
+    sure). What a roll holds itself (`stock.groups`) is never replaced. The library is only read when a Bambu Lab kind lacks one."""
+    missing = [g_ for g_ in groups if not g_["bambulab_id"] and str(g_["brand"] or "").strip().lower() == "bambu lab"]
+    if missing:
+        from . import filament_library                      # imported here: that module imports this one
+        rows = filament_library._rows(conn)
+        for g_ in missing:
+            for code in (*g_["barcodes"], ""):              # each barcode of the kind, then its name
+                g_["bambulab_id"] = filament_library.id_for(rows, {**g_, "barcode": code})
+                if g_["bambulab_id"]:
+                    break
+
+
 def _stock(conn) -> dict:
     """What is left, per kind of filament and per material. A kind with the notification on says at what weight it is
     announced and whether it is under that now."""
     groups = stock.groups(stock.fetch(conn))
     reservations.add_to_stock(conn, groups)               # what the open orders hold of each kind, and what is left after that
+    _bambulab_ids(conn, groups)                           # the Bambu Lab ID of each kind: its rolls' own, else the library's
     limits = lowstock.settings(preferences.shared(conn))
     materials: dict[str, dict] = {}
     for g_ in groups:
