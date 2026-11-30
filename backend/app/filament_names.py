@@ -11,10 +11,14 @@ that have different numbers are different filaments even when they are called th
 
 **Which name stays.** The English one, as SpoolmanDB and Spoolman write it and as the app stores a new colour (`colour_names.to_english`): of the names that are
 English already the one most of the group has, the shortest on a tie ("Gray" before "Basic Gray", as SpoolmanDB names it); with no English name in the group,
-the English of the shortest. Only the name changes: nothing is deleted from Spoolman, the rolls stay where they are, and what is not the same is never touched.
+the English of the shortest. What is not the same is never touched.
 
 **What is changed.**
-* Spoolman's filaments get the name (`spoolman.merge_names` sends it; this module only says which).
+* Spoolman's filaments get the name (`spoolman.merge_names` sends it; this module only says which), and two filaments there that are one filament **become one**:
+  the spools of the one move to the other, and the empty one is deleted. That is the only thing here that cannot be undone, so it is stricter than a rename
+  (`compatible`): filaments that have the same name but are not the same product (another diameter, another weight of filament or of an empty spool, another
+  SpoolmanDB filament, both with a tag) are given the name and left apart. The one that stays is the one with a tag, else the one that comes from SpoolmanDB, else the
+  one with most spools, else the oldest; it takes what it lacked from the other (`FILL`, and the extra fields), never replacing anything it has.
 * The rolls of the app get it too, but not a roll that Spoolman owns: its name is Spoolman's and follows with the next sync. A Bambu Lab roll that has no ID yet
   gets the one the library knows for that filament.
 * The library's entries get the colour. Two entries that are one filament once they have it are **one entry**: the older stays, takes what the other had that it
@@ -83,6 +87,78 @@ def renames(items: list, *, scope, kind, ident, label, limit: int) -> list:
         target = canonical(label(i) for i in group)[:limit]
         changes += [(i, target) for i in group if target and label(i).strip() != target]
     return changes
+
+
+# --- Spoolman's filaments, which are not ours to look at except through its API ------------------------------------------------
+
+FILL = ("article_number", "color_hex", "settings_extruder_temp", "settings_bed_temp", "price", "weight", "spool_weight", "external_id", "comment")
+SAME_TO = {"diameter": 0.005, "weight": 0.5, "spool_weight": 0.5}      # how far two numbers may be apart and still be the same one (mm, g, g)
+
+
+def _empty(value) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def compatible(a: dict, b: dict) -> bool:
+    """Whether two filaments of Spoolman that are one filament by name or number can also become **one filament** without a spool ending up on another product.
+    A number that both have must be the same one (diameter, the weight of the filament, the weight of an empty spool); one that only one has is no objection, it is
+    what the survivor gets. Two different SpoolmanDB filaments (`external_id`) are two products, and two filaments that each have a tag cannot be one, because the
+    tag of the one that goes is unlinked with it. What cannot be read as a number is no match."""
+    for key, tolerance in SAME_TO.items():
+        x, y = a.get(key), b.get(key)
+        if _empty(x) or _empty(y):
+            continue
+        try:
+            if abs(float(x) - float(y)) > tolerance:
+                return False
+        except (TypeError, ValueError):
+            return False
+    one, other = str(a.get("external_id") or "").strip(), str(b.get("external_id") or "").strip()
+    if one and other and one != other:
+        return False
+    return not (a.get("tags") and b.get("tags"))
+
+
+def _fills(survivor: dict, others: list) -> dict:
+    """What a filament that stays takes from those that go: each `FILL` field it lacks from the first that has it, and the extra fields (as Spoolman keeps them,
+    JSON text) it does not have. Nothing it has is replaced. {} when there is nothing to take."""
+    fills = {key: value for key in FILL if _empty(survivor.get(key))
+             for value in [next((o[key] for o in others if not _empty(o.get(key))), None)] if value is not None}
+    extra = {k: v for k, v in (survivor.get("extra") if isinstance(survivor.get("extra"), dict) else {}).items() if isinstance(v, str)}
+    new = dict(extra)
+    for other in others:
+        for key, value in (other.get("extra") if isinstance(other.get("extra"), dict) else {}).items():
+            if isinstance(value, str) and key not in new:
+                new[key] = value
+    return {**fills, **({"extra": new} if new != extra else {})}
+
+
+def spoolman_plan(filaments: list, spools_on: dict, *, scope, kind, ident, merge: bool = True) -> dict:
+    """What bringing Spoolman's filaments together would do: `merges` are `(filament that stays, [filaments that go], what it takes from them, the name it gets)` and
+    `renames` are `(filament, name)` for those that are given the name but stay (the only one of their cluster, or not the same product as the rest). `spools_on` is the
+    number of spools on each filament, archived ones too: the one with most stays, so that the fewest move. Clusters are built from the group by `compatible` with
+    every member, so A with B and A with C does not make B and C one when they are not. With `merge` False (Spoolman has more spools than are read, so what is on a
+    filament cannot be known) nothing is merged and everything is only renamed."""
+    merges, renamed = [], []
+    for group in groups(filaments, scope=scope, kind=kind, ident=ident):
+        target = canonical(str(f.get("name") or "") for f in group)[:NAME_MAX]
+        if not target:
+            continue
+        ordered = sorted(group, key=lambda f: (0 if f.get("tags") else 1, 0 if str(f.get("external_id") or "").strip() else 1, -spools_on.get(f["id"], 0), f["id"]))
+        clusters: list = []
+        for f in ordered:
+            for cluster in clusters if merge else []:
+                if all(compatible(f, other) for other in cluster):
+                    cluster.append(f)
+                    break
+            else:
+                clusters.append([f])
+        for survivor, *going in clusters:
+            if going:
+                merges.append((survivor, going, _fills(survivor, going), target))
+            elif str(survivor.get("name") or "").strip() != target:
+                renamed.append((survivor, target))
+    return {"merges": merges, "renames": renamed}
 
 
 # --- the library and the rolls, which are rows of this app ------------------------------------------------------------------

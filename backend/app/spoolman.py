@@ -778,26 +778,53 @@ MAX_SHOWN = 60                          # changes listed in the answer: a person
 
 
 def merge_names(*, dry_run: bool) -> dict:
-    """Bring the filaments that are one filament under one name (`filament_names`: "Geel" and "Yellow", the English name stays): Spoolman's filaments are renamed
-    there (a name only, nothing is deleted, at most `MAX_CREATED` per run), and the rolls and library entries of the app get the name too, two library entries that
-    become one being merged. A roll that Spoolman owns keeps its name until the next sync brings Spoolman's. The answer counts what was (or, in a dry run, would be)
-    changed and lists it (`changes`, at most `MAX_SHOWN`, `more` is the rest): a person confirms that list, and the run does exactly that. Spoolman goes first, outside
-    any transaction; the app's own rows follow in one, so a failure at Spoolman changes nothing here and a second run finishes what is left."""
+    """Bring the filaments that are one filament together (`filament_names`: "Geel" and "Yellow", the English name stays). In Spoolman two filaments that are one
+    become **one**: the spools of the one are moved to the other (`PATCH /spool/<id>` with a `filament_id`), and the one with nothing left on it is deleted, which
+    cannot be undone. Filaments that have the name but are not the same product are only renamed (`filament_names.compatible`). The app's rolls and library entries get
+    the name too, two library entries that become one being merged; a roll that Spoolman owns keeps its name until the next sync brings Spoolman's.
+    **A filament is deleted only when Spoolman, read again after the spools were moved, has no spool left on it** (it would refuse anyway: a spool needs its filament),
+    and what is deleted is written to the log in full, so it can be made again. At most `MAX_CREATED` filaments are renamed or merged away per run. The answer counts
+    what was (or, in a dry run, would be) changed and lists it (`changes`, at most `MAX_SHOWN`, `more` is the rest): a person confirms that list, and the run does exactly
+    that. Spoolman goes first, outside any transaction; the app's own rows follow in one, so a failure at Spoolman changes nothing here and a second run finishes what is
+    left (a filament that was emptied and not yet deleted is found again as a duplicate with no spools, and only deleted)."""
     with named_lock(pool(), LOCK_PUSH), named_lock(pool(), LOCK):
         filaments, _ = _pages("/filament")
+        try:
+            spools = fetch_spools()[0]
+        except SpoolmanError as exc:
+            if exc.key != "spoolman.too_many":
+                raise
+            spools = None                                 # more spools than this app reads: what is on a filament cannot be known, so nothing is merged
+        on: dict = {}                                     # the spools of each filament, archived ones too
+        for spool in spools or []:
+            on.setdefault(_filament(spool).get("id"), []).append(spool)
         with pool().read() as conn:
             library = filament_library._rows(conn)
             rolls = conn.execute("SELECT * FROM filament_spools ORDER BY created_at, id").fetchall()
         vendor = lambda f: str((f.get("vendor") or {}).get("name") or "").strip().lower() if isinstance(f.get("vendor"), dict) else ""
-        theirs = filament_names.renames(filaments, scope=lambda f: (vendor(f), str(f.get("material") or "").strip().lower()), kind=lambda f: words(f.get("name")),
-                                        ident=_extra_text, label=lambda f: str(f.get("name") or ""), limit=filament_names.NAME_MAX)
-        sent, left = theirs[:MAX_CREATED], max(len(theirs) - MAX_CREATED, 0)
+        plan = filament_names.spoolman_plan(filaments, {k: len(v) for k, v in on.items()}, scope=lambda f: (vendor(f), str(f.get("material") or "").strip().lower()),
+                                            kind=lambda f: words(f.get("name")), ident=_extra_text, merge=spools is not None)
+        sent_merges, sent_renames, used, left = [], [], 0, 0
+        for merge in plan["merges"]:                      # what is done per run is capped, a merge by the filaments that go
+            if used >= MAX_CREATED:
+                left += len(merge[1])
+            else:
+                sent_merges.append(merge)
+                used += len(merge[1])
+        for rename in plan["renames"]:
+            if used >= MAX_CREATED:
+                left += 1
+            else:
+                sent_renames.append(rename)
+                used += 1
         ours = filament_names.library_plan(library)
         mine = filament_names.rolls_plan(rolls, library)
         by_id = {r["id"]: r for r in library}
         label = lambda brand, material: " · ".join(x for x in (str(brand or "").strip(), str(material or "").strip()) if x)
-        changes = [{"where": "spoolman", "of": label((f.get("vendor") or {}).get("name") if isinstance(f.get("vendor"), dict) else "", f.get("material")),
-                    "from": str(f.get("name") or ""), "to": name} for f, name in sent]
+        place = lambda f: label((f.get("vendor") or {}).get("name") if isinstance(f.get("vendor"), dict) else "", f.get("material"))
+        changes = [{"where": "spoolman", "of": place(going), "from": str(going.get("name") or ""), "to": name, "merged": True, "spools": len(on.get(going["id"], []))}
+                   for _, others, _, name in sent_merges for going in others]
+        changes += [{"where": "spoolman", "of": place(f), "from": str(f.get("name") or ""), "to": name} for f, name in sent_renames]
         changes += [{"where": "rolls", "of": label(r["brand"], r["material"]), "from": r["colour"], "to": name} for r, name in mine["renames"]]
         for op in ours["ops"]:                            # two entries that become one are listed once, flagged `merged`, under the name that changes: "Geel" becomes the entry "Yellow"
             merging = op[0] == "merge"
@@ -805,14 +832,34 @@ def merge_names(*, dry_run: bool) -> dict:
             target = op[2]["colour"] if merging else op[2]
             was = row["colour"] if not merging or row["colour"] != target else going["colour"]
             changes.append({"where": "library", "of": label(row["brand"], row["material"]), "from": was, "to": target, **({"merged": True} if merging else {})})
+        gone = sum(len(others) for _, others, _, _ in sent_merges)
+        moved = sum(len(on.get(going["id"], [])) for _, others, _, _ in sent_merges for going in others)
+        kept = 0
         if not dry_run:
-            for filament, name in sent:
+            for survivor, others, fills, name in sent_merges:           # first everything that can be put right again: the survivor, then the spools
+                body = {**fills, **({"name": name} if str(survivor.get("name") or "").strip() != name else {})}
+                if body:
+                    _json("PATCH", f"/filament/{survivor['id']}", json=body)
+                for going in others:
+                    for spool in on.get(going["id"], []):
+                        _json("PATCH", f"/spool/{spool['id']}", json={"filament_id": survivor["id"]})
+            if sent_merges:                               # then what is on the filaments that go is read again, and only one with nothing on it is deleted
+                left_on = {s["filament"]["id"] for s in fetch_spools()[0] if isinstance(s.get("filament"), dict)}
+                for survivor, others, _, _ in sent_merges:
+                    for going in others:
+                        if going["id"] in left_on:
+                            kept += 1
+                            log.warning("Spoolman filament %s was not deleted: a spool is still on it", going["id"])
+                            continue
+                        log.info("Spoolman filament %s is deleted, merged into %s: %s", going["id"], survivor["id"], json.dumps(going, default=str, sort_keys=True)[:4000])
+                        _json("DELETE", f"/filament/{going['id']}")
+            for filament, name in sent_renames:
                 _json("PATCH", f"/filament/{filament['id']}", json={"name": name})
             with pool().connection() as conn:
                 filament_names.apply_library(conn, ours["ops"])
                 filament_names.apply_rolls(conn, mine)
         merged = sum(1 for op in ours["ops"] if op[0] == "merge")
-        return {"spoolman": {"renamed": len(sent), "left": left},
+        return {"spoolman": {"renamed": len(sent_renames), "merged": gone, "moved": moved, "kept": kept, "left": left},
                 "library": {"renamed": len(ours["ops"]) - merged, "merged": merged, "skipped": ours["skipped"]},
                 "rolls": {"renamed": len(mine["renames"]), "ids": len(mine["ids"])},
                 "changes": changes[:MAX_SHOWN], "more": max(len(changes) - MAX_SHOWN, 0)}

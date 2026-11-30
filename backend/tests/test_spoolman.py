@@ -45,6 +45,9 @@ class Spoolman:
         self.fields, self.fields_status = {"filament": [], "spool": []}, 200      # the extra fields that exist, by kind (`{"key": ..., "field_type": ...}`), and what asking for them answers
         self.extra_patches, self.replace_extra = [], False                 # every PATCH of an `extra` as (kind, id, what was sent); and a Spoolman of the earlier kind, which replaces all of it
         self.name_patches = []                                             # every filament that was given another name: (id, name)
+        self.filament_patches, self.moved, self.deleted = [], [], []       # every other PATCH of a filament (id, body), every spool moved to another filament (spool, filament), every filament deleted
+        self.delete_fails = False                                          # a Spoolman that refuses to delete a filament (as it does while a spool is on it)
+        self.no_move = False                                               # a Spoolman that answers that a spool was moved and has not moved it
 
     def request(self, method, url, params=None, json=None, **kwargs):
         import json as jsonlib
@@ -106,7 +109,27 @@ class Spoolman:
                 target["extra"] = json["extra"] if self.replace_extra else {**target.get("extra", {}), **json["extra"]}
             if "name" in json:
                 self.name_patches.append((number, json["name"]))
-                target["name"] = json["name"]
+            self.filament_patches.append((number, dict(json)))
+            target.update({k: v for k, v in json.items() if k != "extra"})
+            return Reply(body=jsonlib.dumps(target).encode())
+        if method == "DELETE" and path.startswith("/filament/"):
+            number = int(path.split("/")[2])
+            if self.delete_fails or any(s["filament"]["id"] == number for s in self.spools):       # a spool needs its filament: Spoolman refuses, and takes nothing with it
+                return Reply(403, b"{}")
+            if not any(f["id"] == number for f in self.filaments):
+                return Reply(404, b"{}")
+            self.filaments = [f for f in self.filaments if f["id"] != number]
+            self.deleted.append(number)
+            return Reply(body=b'{"message": "Success!"}')
+        if method == "PATCH" and path.startswith("/spool/") and set(json) == {"filament_id"}:
+            number = int(path.split("/")[2])
+            target = next((s for s in self.spools if s["id"] == number), None)
+            wanted = next((f for f in self.filaments if f["id"] == json["filament_id"]), None)
+            if target is None or wanted is None:
+                return Reply(404, b"{}")
+            if not self.no_move:
+                self.moved.append((number, json["filament_id"]))
+                target["filament"] = wanted
             return Reply(body=jsonlib.dumps(target).encode())
         if method == "PATCH" and path.startswith("/spool/") and set(json) == {"extra"}:
             number = int(path.split("/")[2])
