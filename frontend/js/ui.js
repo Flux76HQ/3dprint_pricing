@@ -336,12 +336,13 @@ export function enhanceDialog(dialog, options = {}) {
   return dialog;
 }
 
+/** A question to confirm. `message` is a text, or an element when there is more to show than a sentence (a list of what is about to change). */
 export function confirmDialog(message, confirmLabel = t('common.delete')) {
   return new Promise((resolve) => {
     // The answer is given the moment a button is pressed, not when the `close` event arrives a tick later.
     const answer = (yes) => { resolve(yes); dialog.close(yes ? 'yes' : 'no'); };
     const dialog = enhanceDialog(h('dialog', { class: 'glass sheet' },
-      h('p', {}, message),
+      message instanceof Node ? message : h('p', {}, message),
       h('div', { class: 'row end' },
         h('button', { class: 'btn', type: 'button', onclick: () => answer(false) }, t('common.cancel')),
         h('button', { class: 'btn danger', type: 'button', onclick: () => answer(true) }, confirmLabel))));

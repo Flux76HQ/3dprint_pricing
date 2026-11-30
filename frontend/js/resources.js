@@ -83,7 +83,7 @@ function resources() {
   filament: {
     id: 'filament', title: t('filament.title'), path: '/api/spools', empty: t('filament.empty'), archivable: true,
     intro: t('filament.intro'),
-    defaults: { brand: '', product_type: '', material: '', colour: '', colour_hex: '', roll_weight_g: '1000', price: '', remaining_g: '1000',
+    defaults: { brand: '', product_type: '', material: '', colour: '', colour_hex: '', bambulab_id: '', roll_weight_g: '1000', price: '', remaining_g: '1000',
       barcode: '', group: '', diameter_mm: '1.75', print_temp_c: '', bed_temp_c: '', notify_low: false, notes: '', add_to_library: true },
     fields: [
       { key: 'barcode', label: t('filament.barcode'), type: 'barcode', hint: t('filament.barcode_hint') },
@@ -94,6 +94,7 @@ function resources() {
       { key: 'material', label: t('filament.material'), type: 'text', placeholder: t('filament.material_ph') },
       { key: 'colour', label: t('filament.colour'), type: 'text', placeholder: t('filament.colour_ph') },
       { key: 'colour_hex', label: t('filament.colour_hex'), type: 'color', hint: t('filament.colour_hex_hint') },
+      { key: 'bambulab_id', label: t('filament.bambulab_id'), type: 'text', hint: t('filament.bambulab_id_hint') },
       { key: 'roll_weight_g', label: t('filament.roll_weight'), type: 'number', required: true },
       { key: 'price', label: t('filament.roll_price'), type: 'number', required: true },
       { key: 'remaining_g', label: t('filament.remaining'), type: 'number', required: true },
@@ -321,7 +322,7 @@ export function openForm(config, item, reload, { copyOf = null } = {}) {
   // A barcode field: type it, use a hardware scanner (it types and presses Enter), or scan with the
   // camera. A known barcode says so, fills in what is known about that filament (never over what was
   // already typed, and only for a new roll) and shows what is in stock of it: confirming is all that is left.
-  const CARRIED = ['brand', 'product_type', 'material', 'colour', 'colour_hex', 'roll_weight_g', 'price', 'diameter_mm', 'print_temp_c', 'bed_temp_c', 'notes', 'spoolmandb_id'];
+  const CARRIED = ['brand', 'product_type', 'material', 'colour', 'colour_hex', 'roll_weight_g', 'price', 'diameter_mm', 'print_temp_c', 'bed_temp_c', 'notes', 'spoolmandb_id', 'bambulab_id'];
   const dirty = new Set();          // fields the user typed in themselves
   function stockLine(stock) {
     if (!stock || !stock.roll_count) return t('barcode.none_left');
@@ -607,6 +608,8 @@ export function openForm(config, item, reload, { copyOf = null } = {}) {
         put(key, value);
       }
       put('remaining_g', entry.roll_weight_g);                     // a new roll starts full
+      // The library's `filament_id` is the supplier's own number; only Bambu Lab's (a plain number) is the roll's Bambu Lab ID.
+      put('bambulab_id', /^bambu lab$/i.test(entry.brand || '') && /^[0-9]{4,10}$/.test(entry.filament_id || '') ? entry.filament_id : '');
       fromShop.filament_id = entry.filament_id || '';              // what the library knows about the filament goes back to it with the roll
       fromShop.refill = entry.filament_id ? !!entry.refill : null;
       values.spoolmandb_id = entry.spoolmandb_id || '';            // an entry that came from SpoolmanDB says so on the roll too

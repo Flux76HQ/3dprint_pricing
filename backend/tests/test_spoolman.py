@@ -42,6 +42,9 @@ class Spoolman:
         self.spools, self.used, self.down, self.answer, self.no_use = [], [], False, None, False
         self.patched, self.renamed, self.no_patch = [], [], False          # the locations that were set, those that were renamed, and a Spoolman that refuses both
         self.settings, self.setting_writes = {}, []                        # Spoolman's settings by key (the JSON text that is kept) and every write of one, as the value it holds
+        self.fields, self.fields_status = {"filament": [], "spool": []}, 200      # the extra fields that exist, by kind (`{"key": ..., "field_type": ...}`), and what asking for them answers
+        self.extra_patches, self.replace_extra = [], False                 # every PATCH of an `extra` as (kind, id, what was sent); and a Spoolman of the earlier kind, which replaces all of it
+        self.name_patches = []                                             # every filament that was given another name: (id, name)
 
     def request(self, method, url, params=None, json=None, **kwargs):
         import json as jsonlib
@@ -57,11 +60,15 @@ class Spoolman:
             assert params["allow_archived"] == "true"
             page = self.spools[params["offset"]:params["offset"] + params["limit"]]
             return Reply(body=jsonlib.dumps(page).encode())
+        if method == "GET" and path in ("/field/filament", "/field/spool"):
+            if self.fields_status != 200:
+                return Reply(self.fields_status, b"{}")
+            return Reply(body=jsonlib.dumps(self.fields[path.split("/")[2]]).encode())
         if method == "GET" and path in ("/vendor", "/filament"):
             items = self.vendors if path == "/vendor" else self.filaments
             return Reply(body=jsonlib.dumps(items[params["offset"]:params["offset"] + params["limit"]]).encode())
         if method == "POST" and path in ("/vendor", "/filament"):
-            made = {"id": 100 + len(self.created), **json}
+            made = {"id": 100 + len(self.created), "extra": {}, **json}
             self.created.append((path, json))
             if path == "/vendor":
                 self.vendors.append(made)
@@ -75,7 +82,7 @@ class Spoolman:
             filament = next(f for f in self.filaments if f["id"] == json["filament_id"])
             made = {"id": 500 + len(self.made), "archived": False, "filament": filament, "price": json.get("price"),
                     "remaining_weight": json["remaining_weight"], "initial_weight": json["initial_weight"], "comment": json.get("comment", ""),
-                    "location": json.get("location")}
+                    "location": json.get("location"), "extra": json.get("extra", {})}
             self.made.append(json)
             self.spools.append(made)
             return Reply(body=jsonlib.dumps(made).encode())
@@ -89,6 +96,26 @@ class Spoolman:
                 self.settings[key] = json
                 self.setting_writes.append(jsonlib.loads(json))
             return Reply(body=jsonlib.dumps({"value": self.settings.get(key, "[]"), "is_set": key in self.settings, "type": "array"}).encode())
+        if method == "PATCH" and path.startswith("/filament/"):
+            number = int(path.split("/")[2])
+            target = next((f for f in self.filaments if f["id"] == number), None)
+            if target is None:
+                return Reply(404, b"{}")
+            if "extra" in json:
+                self.extra_patches.append(("filament", number, json["extra"]))
+                target["extra"] = json["extra"] if self.replace_extra else {**target.get("extra", {}), **json["extra"]}
+            if "name" in json:
+                self.name_patches.append((number, json["name"]))
+                target["name"] = json["name"]
+            return Reply(body=jsonlib.dumps(target).encode())
+        if method == "PATCH" and path.startswith("/spool/") and set(json) == {"extra"}:
+            number = int(path.split("/")[2])
+            target = next((s for s in self.spools if s["id"] == number), None)
+            if target is None:
+                return Reply(404, b"{}")
+            self.extra_patches.append(("spool", number, json["extra"]))
+            target["extra"] = json["extra"] if self.replace_extra else {**target.get("extra", {}), **json["extra"]}
+            return Reply(body=jsonlib.dumps(target).encode())
         if method == "PATCH" and path.startswith("/spool/"):
             if self.no_patch:
                 raise requests.ConnectionError("down")
@@ -417,7 +444,7 @@ def test_the_library_is_put_in_spoolman_as_vendors_and_filaments(owner, server):
     make(owner, "/api/filament-library", GREY)
     make(owner, "/api/filament-library", {"brand": "Bambu Lab", "material": "PETG", "colour": "Zwart", "roll_weight_g": 1000, "diameter_mm": "1.75"})
     res = push(owner)
-    assert res.status_code == 200 and res.get_json() == {"created": 2, "existing": 0, "vendors": 1, "skipped": 0, "left": 0}
+    assert res.status_code == 200 and res.get_json() == {"created": 2, "existing": 0, "vendors": 1, "skipped": 0, "left": 0, "completed": 0, "spools": 0, "without": 0, "no_field": []}
     assert [path for path, _ in server.created] == ["/vendor", "/filament", "/filament"]
     assert server.created[0][1] == {"name": "Bambu Lab"}
     grey = server.created[1][1]

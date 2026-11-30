@@ -17,7 +17,7 @@ from flask import Blueprint, Response, jsonify, request
 
 from . import bambu_invoice, bambu_store
 from .api import BULK_MAX_ROLLS, RESOURCES, _validated, insert_rolls, stock_changed
-from .colour_names import loose_kind, to_english
+from .colour_names import loose_kind, to_english, words
 from .config import CONTRIBUTE_URL, DEFAULT_LIBRARY_URL
 from .db import id_list
 from .http import ApiError, config, json_body, login_required, pool
@@ -41,6 +41,30 @@ def _guard():
 
 
 FILLABLE = ("sku", "filament_id", "barcode", "colour_hex", "print_temp_c", "bed_temp_c", "spoolmandb_id")      # what an entry may be given when it lacks it
+SHOP_ID = re.compile(r"^[0-9]{4,10}$")                           # the shop's number for a colour: "10204"
+
+
+def shop_id(brand, value) -> str:
+    """The Bambu Lab ID in `value` (the library's `filament_id`, a roll's or Spoolman's `bambulab_id`), "" when the brand is another one or the value does not
+    read as that number. Another supplier's number for a colour is not a Bambu Lab ID, and a code such as `A00-K0` (the RFID article code) is not the shop's number."""
+    value = str(value or "").strip()
+    return value if str(brand or "").strip().lower() == bambu_invoice.BRAND.lower() and SHOP_ID.match(value) else ""
+
+
+def id_for(rows: list, roll: dict) -> str:
+    """The Bambu Lab ID of the filament this roll (or Spoolman filament) is, from the library's entries: the entry with the same barcode, else the entries of the
+    same brand and material whose type and colour are the same colour in either language ("Basic Grijs" is "Gray": `colour_names.words`). The weight does not
+    matter, a colour has one number in every size. When the entries that fit hold more than one number it is not clear which one this is, and the answer is ""."""
+    brand, code = str(roll.get("brand") or "").strip().lower(), str(roll.get("barcode") or "").strip().lower()
+    if brand != bambu_invoice.BRAND.lower():                       # not a Bambu Lab filament: nothing to look up
+        return ""
+    mine = [r for r in rows if str(r["brand"]).strip().lower() == brand and shop_id(r["brand"], r["filament_id"])]
+    found = [r for r in mine if code and _n(r, "barcode") == code]
+    if not found:
+        wanted, material = words(roll.get("product_type"), roll.get("colour")), _n(roll, "material")
+        found = [r for r in mine if wanted and words(r["product_type"], r["colour"]) == wanted and _n(r, "material") == material]
+    ids = {shop_id(r["brand"], r["filament_id"]) for r in found}
+    return ids.pop() if len(ids) == 1 else ""
 
 
 def _n(values: dict, key: str) -> str:
@@ -217,7 +241,7 @@ def _match(rows: list[dict], roll: dict, extra=None) -> "tuple[dict, list[dict]]
     refill = extra["refill"] if isinstance(extra.get("refill"), bool) else None
     spec = {**BLANK, **{k: roll[k] for k in ("brand", "product_type", "material", "colour", "colour_hex", "barcode", "roll_weight_g",
                                               "diameter_mm", "print_temp_c", "bed_temp_c", "spoolmandb_id")},
-            "filament_id": str(extra.get("filament_id") or "").strip()[:20], "refill": bool(refill)}
+            "filament_id": (str(extra.get("filament_id") or "").strip() or shop_id(roll.get("brand"), roll.get("bambulab_id")))[:20], "refill": bool(refill)}
     code, source = _n(spec, "barcode"), spec["spoolmandb_id"]
     found = [r for r in rows if code and _n(r, "barcode") == code] or \
         [r for r in rows if source and r["spoolmandb_id"] == source and (refill is None or r["refill"] == refill)] or \
@@ -563,7 +587,9 @@ def _shelf_roll(source: dict, entry: dict, paid: Decimal, note: str) -> dict:
     brings the temperatures, the colour code and the SpoolmanDB source along, and the barcode of the entry (else the line's)."""
     values = {k: source[k] for k in ("brand", "product_type", "material", "colour", "colour_hex", "roll_weight_g", "diameter_mm", "print_temp_c", "bed_temp_c",
                                      "spoolmandb_id")}
-    values.update(barcode=source["barcode"] or entry["barcode"] or "", price=paid, remaining_g=source["roll_weight_g"], notes=note, notify_low=False)
+    # The Bambu Lab ID is on the invoice line itself (the library's entry has it too, once it is completed): the roll has it from the day it comes in.
+    values.update(barcode=source["barcode"] or entry["barcode"] or "", price=paid, remaining_g=source["roll_weight_g"], notes=note, notify_low=False,
+                  bambulab_id=shop_id(source["brand"], source["filament_id"] or entry["filament_id"]))
     return _validated(RESOURCES["spools"][1], values, partial=False)
 
 
