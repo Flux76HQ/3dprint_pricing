@@ -459,7 +459,7 @@
  "calc.remove_line": "Verwijder regel",
  "calc.roll": "Voorraad",
  "calc.roll_none": "Geen filament gevonden",
- "calc.roll_search": "Zoek op naam of Filament-ID…",
+ "calc.roll_search": "Zoek op naam of Bambu Lab-ID…",
  "calc.rounding_field": "Prijs incl. btw afronden",
  "calc.rounding_hint": "Optioneel. De verkoopprijs wordt omhoog afgerond; de marge is dan het minimum en wordt zo nodig iets hoger. Een bestelling begint met deze prijs.",
  "calc.save_copy": "Opslaan als kopie",

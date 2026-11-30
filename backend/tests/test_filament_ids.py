@@ -1,5 +1,5 @@
-"""The supplier's Filament-ID of a kind in stock, and what a colour in a sliced file is called (`filament_ids`): found from the library, the shelf and SpoolmanDB,
-never stored, and never a guess when a colour code belongs to more than one filament."""
+"""The Bambu Lab ID of a kind in stock, and what a colour in a sliced file is called (`filament_ids`): the roll's own ID first, else the library's, never stored,
+and never a guess when a colour code belongs to more than one filament."""
 import io
 
 from app import filament_ids
@@ -34,77 +34,110 @@ def identities(owner, *filaments):
     return [f.get("identity") for f in plate["filaments"]]
 
 
-# --- the Filament-ID of a kind in stock -----------------------------------------------------------------------------
+def who(colour, number, brand="Bambu Lab", line="Basic"):
+    return {"colour": colour, "bambulab_id": number, "brand": brand, "product_type": line}
 
-def test_a_kind_in_stock_gets_the_filament_id_of_the_library_entry_it_is(owner):
-    make(owner, "/api/filament-library", BASIC_GREY)                       # the library says "Grijs", the roll says "Gray": one colour in two languages
-    make(owner, "/api/spools", ROLL)
-    make(owner, "/api/spools", {**ROLL, "brand": "Sunlu", "colour": "Gray"})
+
+# --- the Bambu Lab ID of a kind in stock ----------------------------------------------------------------------------
+
+def test_a_kind_in_stock_has_the_bambu_lab_id_its_rolls_hold(owner):
+    make(owner, "/api/spools", {**ROLL, "bambulab_id": "10103"})
+    make(owner, "/api/spools", {**ROLL, "brand": "Sunlu", "bambulab_id": "10103"})
+    make(owner, "/api/spools", {**ROLL, "colour": "Red"})
     kinds = stock(owner)
-    assert kinds[("Bambu Lab", "Gray")]["filament_id"] == "10103"
-    assert kinds[("Sunlu", "Gray")]["filament_id"] == ""                  # not in the library: none, not a neighbour's
+    assert kinds[("Bambu Lab", "Gray")]["bambulab_id"] == "10103"
+    assert kinds[("Sunlu", "Gray")]["bambulab_id"] == "10103"                              # what a roll holds is passed on as it is, whatever the brand
+    assert kinds[("Bambu Lab", "Red")]["bambulab_id"] == ""
+
+
+def test_a_kind_whose_rolls_have_none_takes_the_one_the_library_knows(owner):
+    """A roll made before the field (or without it) has no ID; the library's entry for that filament says it, in either language of the colour."""
+    make(owner, "/api/spools", ROLL)                                                      # made first: a new roll would be given the ID by the library itself
+    make(owner, "/api/spools", {**ROLL, "brand": "Sunlu", "colour": "Gray"})
+    make(owner, "/api/filament-library", BASIC_GREY)                                      # the library says "Grijs", the roll "Gray": one colour in two languages
+    kinds = stock(owner)
+    assert kinds[("Bambu Lab", "Gray")]["bambulab_id"] == "10103"
+    assert kinds[("Sunlu", "Gray")]["bambulab_id"] == ""                                  # another brand: nothing to look up
+
+
+def test_what_a_roll_holds_is_never_replaced_by_the_library(owner):
+    make(owner, "/api/spools", {**ROLL, "bambulab_id": "10999"})
+    make(owner, "/api/filament-library", BASIC_GREY)
+    assert stock(owner)[("Bambu Lab", "Gray")]["bambulab_id"] == "10999"
 
 
 def test_a_barcode_finds_the_entry_before_the_name_does(owner):
-    make(owner, "/api/filament-library", {**BASIC_GREY, "colour": "Lichtgrijs", "filament_id": "10104", "sku": "A00-D2", "barcode": "EAN-9"})
     make(owner, "/api/spools", {**ROLL, "colour": "Something else", "barcode": "EAN-9"})
-    assert stock(owner)[("Bambu Lab", "Something else")]["filament_id"] == "10104"
+    make(owner, "/api/filament-library", {**BASIC_GREY, "colour": "Lichtgrijs", "filament_id": "10104", "sku": "A00-D2", "barcode": "EAN-9"})
+    assert stock(owner)[("Bambu Lab", "Something else")]["bambulab_id"] == "10104"
 
 
-def test_entries_that_disagree_give_no_filament_id(owner):
-    """A refill and a roll with spool of one colour share their ID; two different IDs for one name is the library not being sure, and so are we."""
+def test_entries_that_disagree_give_no_bambu_lab_id(owner):
+    """Two different numbers for one name is the library not being sure, and so is the stock."""
+    make(owner, "/api/spools", {**ROLL, "colour": "Red"})
     make(owner, "/api/filament-library", {**BASIC_GREY, "colour": "Red", "filament_id": "10200", "sku": "A00-R0-REFILL", "refill": True})
     make(owner, "/api/filament-library", {**BASIC_GREY, "colour": "Red", "filament_id": "10299", "sku": "A00-R0-SPOOL", "refill": False})
-    make(owner, "/api/spools", {**ROLL, "colour": "Red"})
-    assert stock(owner)[("Bambu Lab", "Red")]["filament_id"] == ""
+    assert stock(owner)[("Bambu Lab", "Red")]["bambulab_id"] == ""
 
 
 def test_the_screen_of_a_calculation_gets_the_same_ids(owner):
-    make(owner, "/api/filament-library", BASIC_GREY)
     make(owner, "/api/spools", ROLL)
-    editor = {(g["brand"], g["colour"]): g["filament_id"] for g in owner.get("/api/model-editor").get_json()["stock"]["groups"]}
+    make(owner, "/api/filament-library", BASIC_GREY)
+    editor = {(g["brand"], g["colour"]): g["bambulab_id"] for g in owner.get("/api/model-editor").get_json()["stock"]["groups"]}
     assert editor == {("Bambu Lab", "Gray"): "10103"}
 
 
 # --- what a colour in a sliced file is ----------------------------------------------------------------------------
 
 def test_a_colour_is_the_roll_on_the_shelf_with_exactly_that_colour_and_material(owner):
-    make(owner, "/api/filament-library", {**BASIC_GREY, "colour": "Jade White", "filament_id": "10100", "sku": "A00-W1"})
-    make(owner, "/api/spools", {**ROLL, "colour": "Jadewit", "colour_hex": "#FFFFFF"})            # the shelf says it in Dutch: the name comes back in English
-    found = identities(owner, ("PLA", "#FFFFFF", "GFA00"))
-    assert found == [{"colour": "Jade White", "filament_id": "10100", "brand": "Bambu Lab", "product_type": "Basic"}]
+    make(owner, "/api/spools", {**ROLL, "colour": "Jadewit", "colour_hex": "#FFFFFF", "bambulab_id": "10100"})   # the shelf says it in Dutch: the name comes back in English
+    assert identities(owner, ("PLA", "#FFFFFF", "GFA00")) == [who("Jade White", "10100")]
+
+
+def test_a_roll_without_an_id_takes_the_libraries_for_the_file_too(owner):
+    make(owner, "/api/spools", {**ROLL, "colour": "Gray", "colour_hex": "#9e9e9e"})
+    make(owner, "/api/filament-library", BASIC_GREY)
+    assert identities(owner, ("PLA", "#9e9e9e", "GFA00")) == [who("Gray", "10103")]
 
 
 def test_the_material_and_the_colour_have_to_be_the_same(owner):
-    make(owner, "/api/spools", {**ROLL, "colour": "Jade White", "colour_hex": "#ffffff"})
+    make(owner, "/api/spools", {**ROLL, "colour": "Jade White", "colour_hex": "#ffffff", "bambulab_id": "10100"})
     assert identities(owner, ("PETG", "#ffffff", "GFG00"), ("PLA", "#fefefe", "GFA00")) == [None, None]        # another material; a colour that is only close
 
 
 def test_a_colour_that_two_filaments_share_is_not_identified(owner):
     """A black PLA Basic and a black PLA Matte have one colour code: which one the file means cannot be told, so it is not named."""
-    make(owner, "/api/spools", {**ROLL, "colour": "Black", "colour_hex": "#000000"})
-    make(owner, "/api/spools", {**ROLL, "product_type": "Matte", "colour": "Charcoal", "colour_hex": "#000000"})
+    make(owner, "/api/spools", {**ROLL, "colour": "Black", "colour_hex": "#000000", "bambulab_id": "10101"})
+    make(owner, "/api/spools", {**ROLL, "product_type": "Matte", "colour": "Charcoal", "colour_hex": "#000000", "bambulab_id": "11101"})
     assert identities(owner, ("PLA", "#000000", "GFA00")) == [None]
 
 
 def test_the_brand_of_the_slicers_profile_narrows_the_roll_down(owner):
-    make(owner, "/api/spools", {**ROLL, "colour": "Black", "colour_hex": "#000000"})
+    make(owner, "/api/spools", {**ROLL, "colour": "Black", "colour_hex": "#000000", "bambulab_id": "10101"})
     make(owner, "/api/spools", {**ROLL, "brand": "Sunlu", "product_type": "", "colour": "Dark", "colour_hex": "#000000"})
     assert identities(owner, ("PLA", "#000000", "")) == [None]                                          # no code: both rolls could be it
-    assert identities(owner, ("PLA", "#000000", "GFA00")) == [{"colour": "Black", "filament_id": "", "brand": "Bambu Lab", "product_type": "Basic"}]
+    assert identities(owner, ("PLA", "#000000", "GFA00")) == [who("Black", "10101")]
     assert identities(owner, ("PLA", "#000000", "GFL99")) == [None]                                     # a generic profile says nothing about a brand
+
+
+def test_a_roll_of_another_brand_is_named_and_keeps_the_number_it_holds(owner):
+    make(owner, "/api/spools", {**ROLL, "brand": "Sunlu", "product_type": "", "colour": "Dark", "colour_hex": "#101010", "bambulab_id": "10101"})
+    make(owner, "/api/spools", {**ROLL, "brand": "Sunlu", "product_type": "", "colour": "Fog", "colour_hex": "#202020"})
+    make(owner, "/api/filament-library", {**BASIC_GREY, "brand": "Sunlu", "colour": "Fog", "filament_id": "10103", "sku": "S-1"})      # a number in the library is Bambu Lab's only
+    assert identities(owner, ("PLA", "#101010", ""), ("PLA", "#202020", "")) == [who("Dark", "10101", "Sunlu", ""), who("Fog", "", "Sunlu", "")]
 
 
 def test_the_library_answers_when_the_shelf_has_nothing(owner):
     make(owner, "/api/filament-library", {**BASIC_GREY, "colour": "Gray", "colour_hex": "#9e9e9e"})
-    assert identities(owner, ("PLA", "#9e9e9e", "")) == [{"colour": "Gray", "filament_id": "10103", "brand": "Bambu Lab", "product_type": "Basic"}]
+    assert identities(owner, ("PLA", "#9e9e9e", "")) == [who("Gray", "10103")]
     assert identities(owner, ("PETG", "#9e9e9e", "")) == [None]                                         # the same colour code in another material is another filament
+    make(owner, "/api/filament-library", {**BASIC_GREY, "brand": "Sunlu", "colour": "Haze", "colour_hex": "#303030", "filament_id": "10555", "sku": "S-2"})
+    assert identities(owner, ("PLA", "#303030", "")) == [who("Haze", "", "Sunlu")]                       # named, but another supplier's number is not a Bambu Lab ID
 
 
 def test_spoolmandb_names_a_bambu_colour_that_only_one_filament_has(owner):
     """Nothing on the shelf or in the library: for a Bambu Lab profile SpoolmanDB says what ABS with colour 000000 is. A colour of several lines (white PLA) is not named."""
-    assert identities(owner, ("ABS", "#000000", "GFB00"), ("PLA", "#ffffff", "GFA00")) == [
-        {"colour": "Black", "filament_id": "", "brand": "Bambu Lab", "product_type": ""}, None]
+    assert identities(owner, ("ABS", "#000000", "GFB00"), ("PLA", "#ffffff", "GFA00")) == [who("Black", "", line=""), None]
     assert identities(owner, ("ABS", "#000000", "")) == [None]                                          # without a brand SpoolmanDB (hundreds of them) is not asked
 
 

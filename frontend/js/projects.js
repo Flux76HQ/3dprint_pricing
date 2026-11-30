@@ -115,10 +115,10 @@ export function projectListView(ctx) {
 
 // --- editor ---------------------------------------------------------------------
 
-// "Bambu ABS Basis Black · ABS · ID 10103 · 1.430 g op voorraad (3 rollen)": a kind of filament, not a roll, so three rolls of it are one choice. The ID is the
-// supplier's Filament-ID (the Bambu ID) of the library entry the kind is, and is left out where the library does not say.
+// "Bambu ABS Basis Black · ABS · ID 10103 · 1.430 g op voorraad (3 rollen)": a kind of filament, not a roll, so three rolls of it are one choice. The ID is the Bambu Lab ID
+// (the shop's number for the colour): what the rolls hold, else what the library knows for that filament, and it is left out where there is none.
 const idText = (id) => (id ? `${t('library.id_short')} ${id}` : null);
-const stockLabel = (g) => [spoolName(g), g.material, idText(g.filament_id),
+const stockLabel = (g) => [spoolName(g), g.material, idText(g.bambulab_id),
   g.roll_count > 1 ? t('calc.in_stock_rolls', { grams: fmt(g.remaining_g, 0), n: g.roll_count }) : t('calc.in_stock', { grams: fmt(g.remaining_g, 0) })].filter(Boolean).join(' · ');
 const HEX_COLOUR = /^#[0-9a-f]{6}$/i;
 /** A colour as `#rrggbb`: a slicer may write capitals, or a fourth pair for opacity. '' for anything that is no colour. */
@@ -322,12 +322,12 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
   function filamentPicker(r) {
     const mine = new Set(state.depreciation.map((d) => d.printer_id).filter(Boolean));
     const groups = [...inPrinter].sort((a, b) => Number(mine.has(b.printer_id)) - Number(mine.has(a.printer_id)));
-    // A pull-down that can be typed in: by name, material, the supplier's Filament-ID (the Bambu ID) or the barcode, whichever words, in any order.
+    // A pull-down that can be typed in: by name, material, the Bambu Lab ID or a barcode, whichever words, in any order.
     return comboBox({
       value: kindOf(r.spool_id)?.key || '', placeholder: t('calc.roll_search'), empty: t('calc.roll_none'), onPick: (value) => pick(r, value),
       options: [
         { value: '', label: t('calc.manual') },
-        ...stock.map((g) => ({ value: g.key, label: stockLabel(g), search: `${stockLabel(g)} ${g.barcode || ''}`, swatch: colourOf(g) })),
+        ...stock.map((g) => ({ value: g.key, label: stockLabel(g), search: `${stockLabel(g)} ${(g.barcodes || []).join(' ')}`, swatch: colourOf(g) })),
         ...groups.flatMap((g) => g.slots.map((s) => ({ value: `${PRINTER}${g.printer_id}|${s.label}`, label: slotText(s), swatch: colourCode(s.colours?.[0]) || null,
           group: t(g.connected ? 'calc.in_printer' : 'calc.in_printer_offline', { name: g.name }) }))),
       ] });
@@ -749,11 +749,11 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
           const dot = h('span', { class: 'dot', 'aria-hidden': 'true' });
           if (colourCode(fl.color)) dot.style.background = colourCode(fl.color);
           // What the file only says as a material and a colour code is named when the installation knows the filament (`identity`, from the shelf, the library or SpoolmanDB): its
-          // English colour name and the supplier's Filament-ID (the Bambu ID).
+          // English colour name and the Bambu Lab ID.
           const who = fl.identity;
           return h('li', { class: 'row' }, dot, `${fl.type || t('calc.filament')} ${fl.color}`.trim(),
             who ? h('strong', { class: 'file-identity', title: [t('file.identified'), who.brand, who.product_type].filter(Boolean).join(' · ') }, who.colour || null) : null,
-            who && idText(who.filament_id) ? h('span', { class: 'muted' }, `· ${idText(who.filament_id)}`) : null,
+            who && idText(who.bambulab_id) ? h('span', { class: 'muted' }, `· ${idText(who.bambulab_id)}`) : null,
             h('span', { class: 'muted' }, `· ${fmt(fl.grams, 1)} g`));
         })));
       } else if (a.volume_cm3) {

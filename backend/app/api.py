@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 
 from flask import Blueprint, g, jsonify, request
 
-from . import filament_groups, filament_ids, invoice_docs, invoice_numbers, labels, lowstock, preferences, push, reservations, stock
+from . import filament_groups, invoice_docs, invoice_numbers, labels, lowstock, preferences, push, reservations, stock
 from .calc import PART_UNITS, ROUNDINGS, calculate
 from .db import id_list, next_number
 from .http import ApiError, config, json_body, login_required, pool, require_admin
@@ -396,12 +396,27 @@ for _path, (_table, _fields, _order) in RESOURCES.items():
     _register(_path, _table, _fields, _order)
 
 
+def _bambulab_ids(conn, groups: list[dict]) -> None:
+    """A kind in stock whose rolls have no Bambu Lab ID (a roll from before the field, or typed without) takes the one the library knows for that filament
+    (`filament_library.id_for`: Bambu Lab only, by one of the kind's barcodes or by brand, material, type and colour, and none when the library is not
+    sure). What a roll holds itself (`stock.groups`) is never replaced. The library is only read when a Bambu Lab kind lacks one."""
+    missing = [g_ for g_ in groups if not g_["bambulab_id"] and str(g_["brand"] or "").strip().lower() == "bambu lab"]
+    if missing:
+        from . import filament_library                      # imported here: that module imports this one
+        rows = filament_library._rows(conn)
+        for g_ in missing:
+            for code in (*g_["barcodes"], ""):              # each barcode of the kind, then its name
+                g_["bambulab_id"] = filament_library.id_for(rows, {**g_, "barcode": code})
+                if g_["bambulab_id"]:
+                    break
+
+
 def _stock(conn) -> dict:
     """What is left, per kind of filament and per material. A kind with the notification on says at what weight it is
     announced and whether it is under that now."""
     groups = stock.groups(stock.fetch(conn))
     reservations.add_to_stock(conn, groups)               # what the open orders hold of each kind, and what is left after that
-    filament_ids.add_to_stock(conn, groups)               # the supplier's Filament-ID of each kind, where the library says it
+    _bambulab_ids(conn, groups)                           # the Bambu Lab ID of each kind: its rolls' own, else the library's
     limits = lowstock.settings(preferences.shared(conn))
     materials: dict[str, dict] = {}
     for g_ in groups:
