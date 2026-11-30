@@ -1,5 +1,6 @@
 import { busyBadge, coverFileUrl, coverUrl, productImagesCard } from './ai-images.js';
 import { api, upload } from './api.js';
+import { comboBox } from './combobox.js';
 import { colourOf, spoolIcon } from './filament-ui.js';
 import { printerFilaments } from './haspelsync.js';
 import { formatDate, t } from './i18n.js';
@@ -114,8 +115,10 @@ export function projectListView(ctx) {
 
 // --- editor ---------------------------------------------------------------------
 
-// "Bambu ABS Basis Black · ABS · 1.430 g op voorraad (3 rollen)": a kind of filament, not a roll, so three rolls of it are one choice.
-const stockLabel = (g) => [spoolName(g), g.material,
+// "Bambu ABS Basis Black · ABS · ID 10103 · 1.430 g op voorraad (3 rollen)": a kind of filament, not a roll, so three rolls of it are one choice. The ID is the
+// supplier's Filament-ID (the Bambu ID) of the library entry the kind is, and is left out where the library does not say.
+const idText = (id) => (id ? `${t('library.id_short')} ${id}` : null);
+const stockLabel = (g) => [spoolName(g), g.material, idText(g.filament_id),
   g.roll_count > 1 ? t('calc.in_stock_rolls', { grams: fmt(g.remaining_g, 0), n: g.roll_count }) : t('calc.in_stock', { grams: fmt(g.remaining_g, 0) })].filter(Boolean).join(' · ');
 const HEX_COLOUR = /^#[0-9a-f]{6}$/i;
 /** A colour as `#rrggbb`: a slicer may write capitals, or a fourth pair for opacity. '' for anything that is no colour. */
@@ -319,12 +322,15 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
   function filamentPicker(r) {
     const mine = new Set(state.depreciation.map((d) => d.printer_id).filter(Boolean));
     const groups = [...inPrinter].sort((a, b) => Number(mine.has(b.printer_id)) - Number(mine.has(a.printer_id)));
-    const kind = kindOf(r.spool_id)?.key || '';
-    return h('select', { onchange: (e) => pick(r, e.target.value) },
-      h('option', { value: '', selected: kind === '' }, t('calc.manual')),
-      stock.map((g) => h('option', { value: g.key, selected: g.key === kind }, stockLabel(g))),
-      groups.map((g) => h('optgroup', { label: t(g.connected ? 'calc.in_printer' : 'calc.in_printer_offline', { name: g.name }) },
-        g.slots.map((s) => h('option', { value: `${PRINTER}${g.printer_id}|${s.label}` }, slotText(s))))));
+    // A pull-down that can be typed in: by name, material, the supplier's Filament-ID (the Bambu ID) or the barcode, whichever words, in any order.
+    return comboBox({
+      value: kindOf(r.spool_id)?.key || '', placeholder: t('calc.roll_search'), empty: t('calc.roll_none'), onPick: (value) => pick(r, value),
+      options: [
+        { value: '', label: t('calc.manual') },
+        ...stock.map((g) => ({ value: g.key, label: stockLabel(g), search: `${stockLabel(g)} ${g.barcode || ''}`, swatch: colourOf(g) })),
+        ...groups.flatMap((g) => g.slots.map((s) => ({ value: `${PRINTER}${g.printer_id}|${s.label}`, label: slotText(s), swatch: colourCode(s.colours?.[0]) || null,
+          group: t(g.connected ? 'calc.in_printer' : 'calc.in_printer_offline', { name: g.name }) }))),
+      ] });
   }
 
   /** A filament that is in a printer becomes the line: the roll it is when it is a spool of Spoolman that this app mirrored, or the roll the Bambu cloud says is in that slot (then it is that roll, with its price), else the kind in stock that
@@ -547,7 +553,7 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
   // Takes the filament and the hours from the slicer into the calculation: a line per filament of the file, each on the kind in
   // stock with its material and colour (and priced from it), whole print hours, and a printer line with depreciation and energy.
   function adoptSliced(plate, auto = false, estimated = []) {
-    state.filament = [...plate.filaments.map((f) => filamentRow(`${f.type} ${f.color}`.trim() || t('calc.filament'), f.grams, f.type, f.color)), ...estimated];
+    state.filament = [...plate.filaments.map((f) => filamentRow(`${f.type} ${f.identity?.colour || f.color}`.trim() || t('calc.filament'), f.grams, f.type, f.color)), ...estimated];
     const notes = [];
     let whole = null;
     if (plate.hours) {
@@ -742,7 +748,13 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
         h('ul', { class: 'plain-list' }, plate.filaments.map((fl) => {
           const dot = h('span', { class: 'dot', 'aria-hidden': 'true' });
           if (colourCode(fl.color)) dot.style.background = colourCode(fl.color);
-          return h('li', { class: 'row' }, dot, `${fl.type || t('calc.filament')} ${fl.color}`.trim(), h('span', { class: 'muted' }, `· ${fmt(fl.grams, 1)} g`));
+          // What the file only says as a material and a colour code is named when the installation knows the filament (`identity`, from the shelf, the library or SpoolmanDB): its
+          // English colour name and the supplier's Filament-ID (the Bambu ID).
+          const who = fl.identity;
+          return h('li', { class: 'row' }, dot, `${fl.type || t('calc.filament')} ${fl.color}`.trim(),
+            who ? h('strong', { class: 'file-identity', title: [t('file.identified'), who.brand, who.product_type].filter(Boolean).join(' · ') }, who.colour || null) : null,
+            who && idText(who.filament_id) ? h('span', { class: 'muted' }, `· ${idText(who.filament_id)}`) : null,
+            h('span', { class: 'muted' }, `· ${fmt(fl.grams, 1)} g`));
         })));
       } else if (a.volume_cm3) {
         const estimate = h('output', { class: 'cost' }, '…');
@@ -848,7 +860,7 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
     }
     for (const f of state.files) {
       for (const plate of f.meta?.analysis?.plates || []) {
-        for (const fl of plate.filaments || []) add(colourCode(fl.color), [fl.type, fl.color].filter(Boolean).join(' '));
+        for (const fl of plate.filaments || []) add(colourCode(fl.color), [fl.type, fl.identity?.colour || fl.color].filter(Boolean).join(' '));
       }
     }
     return found;

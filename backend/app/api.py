@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 
 from flask import Blueprint, g, jsonify, request
 
-from . import filament_groups, invoice_docs, invoice_numbers, labels, lowstock, preferences, push, reservations, stock
+from . import filament_groups, filament_ids, invoice_docs, invoice_numbers, labels, lowstock, preferences, push, reservations, stock
 from .calc import PART_UNITS, ROUNDINGS, calculate
 from .db import id_list, next_number
 from .http import ApiError, config, json_body, login_required, pool, require_admin
@@ -387,6 +387,7 @@ def _stock(conn) -> dict:
     announced and whether it is under that now."""
     groups = stock.groups(stock.fetch(conn))
     reservations.add_to_stock(conn, groups)               # what the open orders hold of each kind, and what is left after that
+    filament_ids.add_to_stock(conn, groups)               # the supplier's Filament-ID of each kind, where the library says it
     limits = lowstock.settings(preferences.shared(conn))
     materials: dict[str, dict] = {}
     for g_ in groups:
