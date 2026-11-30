@@ -2,7 +2,8 @@ import { api, downloadFile, upload } from './api.js';
 import { formatDate, formatDateTime, getLanguage, t } from './i18n.js';
 import { colourOf, spoolIcon } from './filament-ui.js';
 import { libraryConfig, libraryName, openForm } from './resources.js';
-import { confirmDialog, enhanceDialog, eur, fill, fmt, foldHead, h, icon, saveBlob, toast } from './ui.js';
+import { mergeList } from './merge-plan.js';
+import { askText, confirmDialog, enhanceDialog, eur, fill, fmt, foldHead, h, icon, saveBlob, toast } from './ui.js';
 import { spoolmanDbCard } from './spoolmandb.js';
 
 const norm = (v) => String(v || '').trim().toLowerCase();
@@ -22,9 +23,52 @@ function details(e) {
   ].filter(Boolean).join(' · ');
 }
 
+/** Entries are one colour only when they are of one brand, one material and one line ("Basic" says nothing: it is the line of an entry that names none). The server
+ * decides (`filament_names.chosen_plan`); this only keeps a person from picking what it would refuse. */
+const kindOf = (e) => [norm(e.brand), norm(e.material), norm(e.product_type) === 'basic' ? '' : norm(e.product_type)].join('|');
+
+/** The entries `ids`, picked in the list, become one colour: in the library, on the shelf and, while Spoolman is in use, in Spoolman (`POST /api/filament-library/merge-colours`).
+ * It asks for the name (the server proposes the English one), shows what that changes, and does exactly that after a yes. True when something was done. */
+async function mergeColours(ids) {
+  const url = '/api/filament-library/merge-colours';
+  try {
+    let plan = await api('POST', `${url}?dry_run=1`, { ids });
+    const colour = await askText(t('library.merge_ask', { n: plan.chosen }), { value: plan.colour, label: t('filament.colour'), confirm: t('library.merge_next'), maxlength: 40,
+      hint: t('library.merge_ask_hint') });
+    if (colour === null) return false;
+    if (colour !== plan.colour) plan = await api('POST', `${url}?dry_run=1`, { ids, colour });
+    const counts = (run) => ({ colour: run.colour, library: run.library.renamed + run.library.merged, merged: run.library.merged, rolls: run.rolls.renamed,
+      spoolman: run.spoolman.renamed, filaments: run.spoolman.merged, spools: run.spoolman.moved });
+    const sp = plan.spoolman;
+    if (!counts(plan).library && !plan.rolls.renamed && !sp.renamed && !sp.merged) { toast(t('library.merge_nothing', counts(plan))); return false; }
+    const rest = [sp.left ? t('spoolman.push_left', { left: sp.left }) : null, plan.library.skipped ? t('spoolman.merge_skipped', { n: plan.library.skipped }) : null]
+      .filter(Boolean).join(' ');
+    // Deleting a duplicate filament in Spoolman cannot be undone: the question says so in the words of the other merge button.
+    const inSpoolman = !sp.enabled ? null : [sp.renamed ? t('library.merge_spoolman_names', counts(plan)) : null, sp.merged ? t('spoolman.merge_delete', counts(plan)) : null,
+      !sp.renamed && !sp.merged ? t('library.merge_spoolman_none') : null].filter(Boolean).join(' ');
+    const summary = [t('library.merge_confirm', counts(plan)), inSpoolman, rest].filter(Boolean).join(' ');
+    if (!(await confirmDialog(h('div', { class: 'stack' }, h('p', {}, summary), mergeList(plan)), t('spoolman.merge_do')))) return false;
+    const done = await api('POST', url, { ids, colour: plan.colour });
+    toast([t('library.merge_done', counts(done)), done.spoolman.enabled ? t('library.merge_done_spoolman', counts(done)) : null,
+      done.spoolman.kept ? t('spoolman.merge_kept', { n: done.spoolman.kept }) : null, rest].filter(Boolean).join(' '));
+    return true;
+  } catch (err) { toast(err.message, 'error'); return false; }
+}
+
 /** The list of filaments in the library, with a search box. */
 function listCard(state) {
   const body = h('div', { class: 'stack' });
+  let selecting = false;                                     // *Kleuren samenvoegen*: the rows get a box, and a bar says what can be done with the ones picked
+  const chosen = new Set();
+  const bar = h('div', { class: 'bulk-bar', role: 'region', 'aria-label': t('list.selection'), hidden: true });
+  const mergeButton = state.admin ? h('button', { class: 'btn', type: 'button', 'aria-pressed': 'false', onclick: () => setSelecting(!selecting) },
+    icon('checklist'), h('span', {}, t('library.merge'))) : null;
+  const setSelecting = (on) => {
+    selecting = on;
+    if (!on) chosen.clear();
+    mergeButton?.setAttribute('aria-pressed', String(on));
+    draw();
+  };
   const count = h('p', { class: 'muted', 'aria-live': 'polite' });
   const search = h('input', { type: 'text', autocomplete: 'off', 'aria-label': t('library.search'), placeholder: t('library.search'),
     oninput: () => draw() });
@@ -33,13 +77,26 @@ function listCard(state) {
     const needle = norm(search.value);
     const shown = state.items.filter((e) => !needle || norm([libraryName(e), e.filament_id, e.sku, e.barcode, e.colour].join(' ')).includes(needle));
     count.textContent = state.items.length ? t('library.count', { n: shown.length }) : '';
+    bar.hidden = !selecting;
+    if (selecting) {
+      fill(bar, h('span', { class: 'bulk-count', role: 'status' }, t('list.selected_n', { n: chosen.size })), h('span', { class: 'grow' }),
+        h('button', { class: 'btn tool primary', type: 'button', disabled: !chosen.size, onclick: async () => { if (await mergeColours([...chosen])) { setSelecting(false); state.reload(); } } },
+          h('span', {}, t('library.merge_pick'))),
+        h('button', { class: 'btn tool bulk-done', type: 'button', onclick: () => setSelecting(false) }, t('list.select_done')));
+    }
     search.hidden = state.items.length < 6;
     if (!shown.length) {
       fill(body, h('p', { class: 'muted' }, state.items.length ? t('library.no_match') : t('library.empty')));
       return;
     }
+    const first = state.items.find((e) => chosen.has(e.id));
+    const box = (e) => {
+      const ok = !first || kindOf(first) === kindOf(e);                      // only what can be one colour with what is picked
+      return h('input', { type: 'checkbox', class: 'select-box', checked: chosen.has(e.id), disabled: !ok, title: ok ? null : t('library.merge_other_kind'),
+        'aria-label': t('list.select_row', { name: libraryName(e) }), onchange: (ev) => { if (ev.target.checked) chosen.add(e.id); else chosen.delete(e.id); draw(); } });
+    };
     fill(body, h('ul', { class: 'plain-list' }, shown.map((e) => h('li', { class: 'list-row' },
-      h('div', { class: 'item-head' }, spoolIcon(colourOf(e), 30),
+      h('div', { class: 'item-head' }, selecting ? box(e) : null, spoolIcon(colourOf(e), 30),
         h('div', { class: 'grow' }, h('strong', {}, libraryName(e)), h('p', { class: 'muted' }, details(e)))),
       h('div', { class: 'row' },
         h('button', { class: 'btn small', type: 'button', onclick: () => openForm(libraryConfig(), e, state.reload) }, t('common.edit')),
@@ -52,8 +109,9 @@ function listCard(state) {
   draw();
   return h('div', { class: 'glass card stack' },
     h('div', { class: 'row between' }, h('h2', {}, t('library.title')),
-      h('button', { class: 'btn primary', type: 'button', onclick: () => openForm(libraryConfig(), null, state.reload) }, icon('plus'), h('span', {}, t('library.add')))),
-    h('p', { class: 'muted' }, t('library.intro')), h('div', { class: 'field' }, search), count, body);
+      h('div', { class: 'row' }, mergeButton,
+        h('button', { class: 'btn primary', type: 'button', onclick: () => openForm(libraryConfig(), null, state.reload) }, icon('plus'), h('span', {}, t('library.add'))))),
+    h('p', { class: 'muted' }, t('library.intro')), state.admin ? h('p', { class: 'hint' }, t('library.merge_hint')) : null, h('div', { class: 'field' }, search), bar, count, body);
 }
 
 const MAX_ROLLS = 200;                                    // BULK_MAX_ROLLS of the server: what one delivery may hold
@@ -382,8 +440,8 @@ function shareCard(state) {
 }
 
 /** The cards of Settings -> Filaments. */
-export function filamentLibraryCards() {
-  const state = { items: [], draw: () => {}, reload: null };
+export function filamentLibraryCards({ admin = false } = {}) {
+  const state = { items: [], draw: () => {}, reload: null, admin };
   state.reload = async () => {
     try { state.items = await api('GET', '/api/filament-library'); state.draw(); } catch (e) { toast(e.message, 'error'); }
     if (state.reloadImports) state.reloadImports();                              // an import changes the library and brings rolls: its record too

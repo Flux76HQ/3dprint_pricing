@@ -32,6 +32,7 @@ from collections import Counter
 
 from . import filament_library
 from .colour_names import to_english, words
+from .http import ApiError
 
 COLOUR_MAX = 40                         # the longest colour of a roll or library entry (`api.RESOURCES`)
 NAME_MAX = 64                           # the longest name of a Spoolman filament
@@ -133,31 +134,47 @@ def _fills(survivor: dict, others: list) -> dict:
     return {**fills, **({"extra": new} if new != extra else {})}
 
 
+def clusters_of(group: list, spools_on: dict, *, merge: bool = True) -> list:
+    """The filaments of one group that are one filament, as lists with the one that stays first: ordered by a tag, then SpoolmanDB, then most spools, then the
+    oldest; a filament joins the first cluster in which it is `compatible` with **every** member, so A with B and A with C does not make B and C one when they
+    are not. With `merge` False every filament is a cluster of its own."""
+    ordered = sorted(group, key=lambda f: (0 if f.get("tags") else 1, 0 if str(f.get("external_id") or "").strip() else 1, -spools_on.get(f["id"], 0), f["id"]))
+    clusters: list = []
+    for f in ordered:
+        for cluster in clusters if merge else []:
+            if all(compatible(f, other) for other in cluster):
+                cluster.append(f)
+                break
+        else:
+            clusters.append([f])
+    return clusters
+
+
+def group_plan(group: list, spools_on: dict, name: str, *, merge: bool = True) -> dict:
+    """What making these filaments of Spoolman, which are one filament, one name would do: `merges` are `(filament that stays, [filaments that go], what it takes
+    from them, the name)` and `renames` are `(filament, name)` for those that get the name and stay (the only one of their cluster, or not the same product as
+    the rest)."""
+    merges, renamed = [], []
+    for survivor, *going in clusters_of(group, spools_on, merge=merge):
+        if going:
+            merges.append((survivor, going, _fills(survivor, going), name))
+        elif str(survivor.get("name") or "").strip() != name:
+            renamed.append((survivor, name))
+    return {"merges": merges, "renames": renamed}
+
+
 def spoolman_plan(filaments: list, spools_on: dict, *, scope, kind, ident, merge: bool = True) -> dict:
-    """What bringing Spoolman's filaments together would do: `merges` are `(filament that stays, [filaments that go], what it takes from them, the name it gets)` and
-    `renames` are `(filament, name)` for those that are given the name but stay (the only one of their cluster, or not the same product as the rest). `spools_on` is the
-    number of spools on each filament, archived ones too: the one with most stays, so that the fewest move. Clusters are built from the group by `compatible` with
-    every member, so A with B and A with C does not make B and C one when they are not. With `merge` False (Spoolman has more spools than are read, so what is on a
+    """What bringing Spoolman's filaments together would do (`group_plan` of every group that `groups` finds, each with the name `canonical` gives it): `merges` are
+    `(filament that stays, [filaments that go], what it takes from them, the name it gets)` and `renames` are `(filament, name)`. `spools_on` is the number of spools on
+    each filament, archived ones too: the one with most stays, so that the fewest move. With `merge` False (Spoolman has more spools than are read, so what is on a
     filament cannot be known) nothing is merged and everything is only renamed."""
     merges, renamed = [], []
     for group in groups(filaments, scope=scope, kind=kind, ident=ident):
         target = canonical(str(f.get("name") or "") for f in group)[:NAME_MAX]
-        if not target:
-            continue
-        ordered = sorted(group, key=lambda f: (0 if f.get("tags") else 1, 0 if str(f.get("external_id") or "").strip() else 1, -spools_on.get(f["id"], 0), f["id"]))
-        clusters: list = []
-        for f in ordered:
-            for cluster in clusters if merge else []:
-                if all(compatible(f, other) for other in cluster):
-                    cluster.append(f)
-                    break
-            else:
-                clusters.append([f])
-        for survivor, *going in clusters:
-            if going:
-                merges.append((survivor, going, _fills(survivor, going), target))
-            elif str(survivor.get("name") or "").strip() != target:
-                renamed.append((survivor, target))
+        if target:
+            plan = group_plan(group, spools_on, target, merge=merge)
+            merges += plan["merges"]
+            renamed += plan["renames"]
     return {"merges": merges, "renames": renamed}
 
 
@@ -183,7 +200,12 @@ def library_plan(rows: list) -> dict:
     """What bringing the library's entries together would do: `ops` are `("rename", id, colour)` and `("merge", id of the entry that stays, what it gets, id of
     the entry that goes)`, in an order that can be run as it is; `skipped` counts merges that would make an entry a copy of a third one. `rows` are the entries
     oldest first (`filament_library._rows`)."""
-    todo = renames(rows, scope=_scope, kind=_kind, ident=_library_ident, label=lambda r: r["colour"], limit=COLOUR_MAX)
+    return library_ops(rows, renames(rows, scope=_scope, kind=_kind, ident=_library_ident, label=lambda r: r["colour"], limit=COLOUR_MAX))
+
+
+def library_ops(rows: list, todo: list) -> dict:
+    """The operations (and `skipped`) that giving the library's entries these colours would take (`todo` is `[(entry, colour)]`): an entry that is a copy of another
+    once it has its colour is merged into the older of the two, unless that would make it a copy of a third entry."""
     state = {r["id"]: {**filament_library.BLANK, **filament_library.DEFAULTS, **r} for r in rows}
     index = filament_library.Index(state.values())
     ops, skipped = [], 0
@@ -218,10 +240,11 @@ def library_plan(rows: list) -> dict:
     return {"ops": ops, "skipped": skipped}
 
 
-def rolls_plan(rolls: list, library: list) -> dict:
-    """What bringing the rolls together would do: `renames` are `(roll, colour)`, `ids` are `(roll, Bambu Lab ID)`. A roll that Spoolman owns (`spoolman_id`) is
-    in the groups, so its name counts, but it is not changed: Spoolman's name is the one a sync brings. A Bambu Lab roll without an ID gets the library's."""
-    own = lambda r: r["spoolman_id"] is None
+def rolls_plan(rolls: list, library: list, *, spoolman_on: bool = True) -> dict:
+    """What bringing the rolls together would do: `renames` are `(roll, colour)`, `ids` are `(roll, Bambu Lab ID)`. A roll that Spoolman owns (`spoolman_id`, while
+    Spoolman is in use) is in the groups, so its name counts, but it is not changed: Spoolman's name is the one a sync brings. A Bambu Lab roll without an ID gets
+    the library's."""
+    own = lambda r: r["spoolman_id"] is None or not spoolman_on
     found = [(r, c) for r, c in renames(rolls, scope=_scope, kind=_kind, ident=_roll_ident, label=lambda r: r["colour"], limit=COLOUR_MAX) if own(r)]
     ids = []
     for roll in rolls:
@@ -229,6 +252,39 @@ def rolls_plan(rolls: list, library: list) -> dict:
         if wanted:
             ids.append((roll, wanted))
     return {"renames": found, "ids": ids}
+
+
+def line_of(row: dict) -> tuple:
+    """The product line of an entry, a roll or a Spoolman name as words ("Basic" says nothing, so "Basic" and no line are one line)."""
+    return words(row["product_type"])
+
+
+def chosen_plan(library: list, rolls: list, ids: list, colour, *, spoolman_on: bool) -> dict:
+    """What making the library entries `ids`, picked by hand, one colour would do (`colour` is what they are all called, "" for the one `canonical` gives): `library`
+    is `library_ops` for them (an entry that is a copy of another afterwards becomes one with it, also one that was not picked), and `rolls` are `(roll, colour)` for
+    every roll of those filaments (the same brand and material and the same words, or the same barcode, or the same Bambu Lab ID) that has another name. A roll that
+    Spoolman owns follows with the next sync. The entries must be of one brand, one material and one line: what is one colour of *different* things is a mistake.
+    Raises ApiError (400) for an id that is not an entry, for entries that differ, and for no name or one that is too long."""
+    chosen = [r for r in library if str(r["id"]) in {str(i) for i in ids}]
+    if not chosen or len(chosen) != len(set(str(i) for i in ids)):
+        raise ApiError(400, "library.merge_unknown")
+    if len({(_scope(r), line_of(r)) for r in chosen}) != 1:
+        raise ApiError(400, "library.merge_mixed")
+    wanted = str(colour or "").strip()
+    if len(wanted) > COLOUR_MAX:
+        raise ApiError(400, "library.merge_name_long", max=COLOUR_MAX)
+    target = wanted or canonical(r["colour"] for r in chosen)[:COLOUR_MAX]
+    if not target:
+        raise ApiError(400, "library.merge_name")
+    ours = library_ops(library, [(r, target) for r in chosen if r["colour"].strip() != target])
+    kinds = {(_scope(r), _kind(r)) for r in chosen}
+    barcodes = {str(r["barcode"] or "").strip().lower() for r in chosen} - {""}
+    numbers = {_library_ident(r) for r in chosen} - {""}
+    own = lambda r: r["spoolman_id"] is None or not spoolman_on
+    found = [(r, target) for r in rolls if own(r) and r["colour"].strip() != target
+             and ((_scope(r), _kind(r)) in kinds or str(r["barcode"] or "").strip().lower() in barcodes
+                  or (_roll_ident(r) in numbers and _scope(r) in {_scope(c) for c in chosen}))]
+    return {"colour": target, "chosen": chosen, "library": ours, "rolls": found}
 
 
 def apply_library(conn, ops: list) -> None:

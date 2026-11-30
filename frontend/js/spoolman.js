@@ -1,5 +1,6 @@
 import { api } from './api.js';
 import { formatDateTime, t } from './i18n.js';
+import { mergeList } from './merge-plan.js';
 import { confirmDialog, connectionBadge, field, fill, foldHead, h, icon, toast } from './ui.js';
 
 /** Read every spool of Spoolman; says what came of it. True when it went through. */
@@ -118,13 +119,7 @@ export function spoolmanCard(onSynced = () => {}, { configure = false } = {}) {
         // Deleting a duplicate filament in Spoolman cannot be undone: the question says so in words of its own, and only a run that deletes nothing says that nothing is deleted.
         const summary = [t('spoolman.merge_confirm', count(plan)), plan.spoolman.merged ? t('spoolman.merge_delete', count(plan)) : t('spoolman.merge_names_only'),
           plan.rolls.ids ? t('spoolman.merge_ids', { n: plan.rolls.ids }) : null, rest].filter(Boolean).join(' ');
-        const where = { spoolman: t('spoolman.merge_in_spoolman'), rolls: t('spoolman.merge_in_rolls'), library: t('spoolman.merge_in_library') };      // not a computed key: `test_i18n` reads every one
-        const joined = (c) => (!c.merged ? '' : c.where === 'spoolman'
-          ? ` (${t('spoolman.merge_joined_filament')}; ${t('spoolman.merge_moves', { n: c.spools })})` : ` (${t('spoolman.merge_joined')})`);
-        const list = h('ul', { class: 'merge-list' }, plan.changes.map((c) => h('li', {},
-          `${where[c.where]}: ${c.of ? `${c.of} · ` : ''}${c.from} → ${c.to}${joined(c)}`)),
-        plan.more ? h('li', { class: 'muted' }, t('spoolman.merge_more', { n: plan.more })) : null);
-        if (!(await confirmDialog(h('div', { class: 'stack' }, h('p', {}, summary), list), t('spoolman.merge_do')))) return;
+        if (!(await confirmDialog(h('div', { class: 'stack' }, h('p', {}, summary), mergeList(plan)), t('spoolman.merge_do')))) return;
         const done = await api('POST', '/api/spoolman/merge-names');
         toast([t('spoolman.merge_done', count(done)), done.spoolman.kept ? t('spoolman.merge_kept', { n: done.spoolman.kept }) : null, rest].filter(Boolean).join(' '));
         onSynced();

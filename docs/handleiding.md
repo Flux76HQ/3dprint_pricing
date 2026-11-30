@@ -845,6 +845,13 @@ rollen in je voorraad. Voeg je onder *Filament* een **nieuwe rol** toe, dan kies
 kleur, gewicht, diameter, temperaturen, barcode en prijs worden ingevuld, de rol begint vol en je kunt alles nog aanpassen. Zonder bibliotheek
 (of met *Niet uit de bibliotheek*) werkt het formulier als altijd.
 
+**Kleuren samenvoegen.** Staat één kleur onder twee namen in de bibliotheek (*Geel* en *Yellow*), dan voeg je ze zelf samen: zet in *Instellingen → Filamenten* de knop **Kleuren samenvoegen** aan (alleen voor beheerders), vink de filamenten aan die dezelfde kleur zijn en kies **Samenvoegen…**. Je kunt alleen filamenten van hetzelfde merk, hetzelfde materiaal en dezelfde lijn
+samen kiezen (*Basic* telt als geen lijn); wat anders is, is geen dezelfde kleur. De app stelt de **Engelse** naam voor, je kunt ook een eigen naam typen. **Je ziet eerst de lijst** van wat er verandert, en pas na je bevestiging gebeurt precies dat. Dit werkt **ook zonder Spoolman**.
+Wat er verandert: de gekozen entries krijgen de naam, en twee entries die daarna hetzelfde zijn worden **één** (de oudste blijft en neemt over wat de ander meer had; ook een entry die je niet aanvinkte maar die zo een kopie wordt). De **rollen in je voorraad** van die filamenten (zelfde merk en materiaal en dezelfde woorden voor type en kleur,
+of dezelfde barcode, of hetzelfde Bambu Lab-ID) krijgen dezelfde naam en zijn in de voorraad daardoor **één soort**. Wordt **Spoolman** gebruikt, dan krijgen ook de filamenten daar die deze filamenten zijn de naam (met de lijn ervoor, behalve bij *Basic*, zoals SpoolmanDB het doet) en worden ze, waar het hetzelfde product is,
+**samengevoegd: de spoelen verhuizen en het lege filament in Spoolman wordt verwijderd, wat niet terug te draaien is**; alle regels daarvoor staan bij *Gelijke filamenten samenvoegen* verderop. Een rol die uit Spoolman komt, volgt met de volgende synchronisatie. Is Spoolman niet in gebruik, dan is een rol met een spoelnummer een gewone rol en wordt hij hier hernoemd.
+Dit is de enige handeling in de bibliotheek die rollen aanpast, en alleen voor de filamenten die je zelf kiest. Het zoeken van gelijke filamenten zonder zelf te kiezen blijft bestaan als *Gelijke filamenten samenvoegen* bij Spoolman (*Instellingen → Koppelingen*).
+
 Vijf manieren om de bibliotheek te vullen of te delen zonder te typen:
 
 - **Bambu Lab-factuur importeren.** Kies de PDF-factuur uit de Bambu Lab-webshop. De app leest hem (alleen met `pypdf`, met een grens aan grootte en aantal

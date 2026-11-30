@@ -155,6 +155,31 @@ class Loose:
         return found[0] if found else None
 
 
+MAX_MERGE = 100                          # entries a person may pick for one colour
+
+
+@bp.post("/merge-colours")
+def merge_colours():
+    """Make the entries picked by hand (`ids`) one colour (`colour`, or the name the app proposes when it is left out), in the library, among the rolls on the shelf and,
+    while Spoolman is in use, in Spoolman: `spoolman.merge_colours` does the work, and `?dry_run=1` answers with what it would do. For administrators, because it can
+    change Spoolman."""
+    body = json_body()
+    ids, colour = body.get("ids"), body.get("colour")
+    if not isinstance(ids, list) or not ids or len(ids) > MAX_MERGE or not all(isinstance(i, str) for i in ids):
+        raise ApiError(400, "library.merge_unknown")
+    if colour is not None and not isinstance(colour, str):
+        raise ApiError(400, "library.merge_name")
+    from . import spoolman                                     # imported here: that module imports this one
+    dry_run = request.args.get("dry_run") == "1"
+    try:
+        result = spoolman.merge_colours(ids, colour, dry_run=dry_run)
+    except spoolman.SpoolmanError as exc:
+        raise exc.api() from None
+    if not dry_run and result["rolls"]["renamed"]:
+        stock_changed()                                        # kinds of filament may have become one: see whether one has run low
+    return jsonify(result)
+
+
 def _duplicate(other: dict) -> ApiError:
     return ApiError(409, "library.duplicate", name=name_of(other))
 
