@@ -109,19 +109,24 @@ export function spoolmanCard(onSynced = () => {}, { configure = false } = {}) {
     const mergeNames = async () => {
       try {
         const plan = await api('POST', '/api/spoolman/merge-names?dry_run=1');
-        const count = (run) => ({ spoolman: run.spoolman.renamed, rolls: run.rolls.renamed, library: run.library.renamed + run.library.merged, merged: run.library.merged });
+        const count = (run) => ({ spoolman: run.spoolman.renamed, filaments: run.spoolman.merged, spools: run.spoolman.moved, rolls: run.rolls.renamed,
+          library: run.library.renamed + run.library.merged, merged: run.library.merged });
         const rest = [plan.spoolman.left ? t('spoolman.push_left', { left: plan.spoolman.left }) : null,
           plan.library.skipped ? t('spoolman.merge_skipped', { n: plan.library.skipped }) : null].filter(Boolean).join(' ');
-        const n = plan.spoolman.renamed + plan.rolls.renamed + plan.rolls.ids + plan.library.renamed + plan.library.merged;
+        const n = plan.spoolman.renamed + plan.spoolman.merged + plan.rolls.renamed + plan.rolls.ids + plan.library.renamed + plan.library.merged;
         if (!n) { toast([t('spoolman.merge_nothing'), rest].filter(Boolean).join(' ')); return; }
-        const summary = [t('spoolman.merge_confirm', count(plan)), plan.rolls.ids ? t('spoolman.merge_ids', { n: plan.rolls.ids }) : null, rest].filter(Boolean).join(' ');
+        // Deleting a duplicate filament in Spoolman cannot be undone: the question says so in words of its own, and only a run that deletes nothing says that nothing is deleted.
+        const summary = [t('spoolman.merge_confirm', count(plan)), plan.spoolman.merged ? t('spoolman.merge_delete', count(plan)) : t('spoolman.merge_names_only'),
+          plan.rolls.ids ? t('spoolman.merge_ids', { n: plan.rolls.ids }) : null, rest].filter(Boolean).join(' ');
         const where = { spoolman: t('spoolman.merge_in_spoolman'), rolls: t('spoolman.merge_in_rolls'), library: t('spoolman.merge_in_library') };      // not a computed key: `test_i18n` reads every one
+        const joined = (c) => (!c.merged ? '' : c.where === 'spoolman'
+          ? ` (${t('spoolman.merge_joined_filament')}; ${t('spoolman.merge_moves', { n: c.spools })})` : ` (${t('spoolman.merge_joined')})`);
         const list = h('ul', { class: 'merge-list' }, plan.changes.map((c) => h('li', {},
-          `${where[c.where]}: ${c.of ? `${c.of} · ` : ''}${c.from} → ${c.to}${c.merged ? ` (${t('spoolman.merge_joined')})` : ''}`)),
+          `${where[c.where]}: ${c.of ? `${c.of} · ` : ''}${c.from} → ${c.to}${joined(c)}`)),
         plan.more ? h('li', { class: 'muted' }, t('spoolman.merge_more', { n: plan.more })) : null);
         if (!(await confirmDialog(h('div', { class: 'stack' }, h('p', {}, summary), list), t('spoolman.merge_do')))) return;
         const done = await api('POST', '/api/spoolman/merge-names');
-        toast([t('spoolman.merge_done', count(done)), rest].filter(Boolean).join(' '));
+        toast([t('spoolman.merge_done', count(done)), done.spoolman.kept ? t('spoolman.merge_kept', { n: done.spoolman.kept }) : null, rest].filter(Boolean).join(' '));
         onSynced();
       } catch (err) { toast(err.message, 'error'); }
       draw();
