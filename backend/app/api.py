@@ -180,10 +180,11 @@ RESOURCES = {
         "notify_low": boolean("f.notify_low"),
         "archived": boolean("f.archived"),
         "spoolmandb_id": text("f.spoolmandb_id", required=False, max_len=120),
+        "bambulab_id": text("f.bambulab_id", required=False, max_len=20),
     }, "brand, colour"),
 }
 OPTIONAL = {"notes", "archived", "unit", "is_default", "material", "colour", "colour_hex", "product_type", "power_kw", "barcode", "diameter_mm",
-            "print_temp_c", "bed_temp_c", "notify_low", "filament_id", "sku", "refill", "haspelsync_serial", "spoolmandb_id"}
+            "print_temp_c", "bed_temp_c", "notify_low", "filament_id", "sku", "refill", "haspelsync_serial", "spoolmandb_id", "bambulab_id"}
 
 
 def _serialise(row: dict) -> dict:
@@ -214,9 +215,10 @@ def _share_notify(conn, row: dict, *, explicit: bool, creating: bool) -> dict:
     """`notify_low` belongs to the kind of filament, not to the roll: every roll with the same barcode (or, without one, the same
     brand, type, material and colour) gets the same value. Saving it on a roll sets it on all of them; a new roll that does not say
     anything takes over what its kind already has."""
-    key = stock.key_of(row)
-    siblings = [r for r in conn.execute("SELECT id, brand, product_type, material, colour, barcode, notify_low FROM filament_spools "
-                                        "WHERE id <> %s", (row["id"],)).fetchall() if stock.key_of(r) == key]
+    everyone = conn.execute("SELECT id, brand, product_type, material, colour, barcode, diameter_mm, notify_low FROM filament_spools").fetchall()
+    kinds = stock.Kinds(everyone)                              # every roll, the archived ones too: their flag is kept in step
+    key = kinds.key(row)
+    siblings = [r for r in everyone if r["id"] != row["id"] and kinds.key(r) == key]
     if explicit:
         differing = [r["id"] for r in siblings if r["notify_low"] != row["notify_low"]]
         if differing:
@@ -239,6 +241,16 @@ def _refuse_mirrored(conn, spool_id, values: "dict | None", *, spoolman_on: bool
         raise ApiError(409, "spoolman.managed")
     if row["bambu_id"] is not None and bambu_on and (values is None or any(k in values and values[k] != row[k] for k in bambu_cloud.OWNED)):
         raise ApiError(409, "bambu.managed")
+
+
+def _with_bambulab_id(conn, values: dict) -> dict:
+    """A Bambu Lab roll that has no Bambu Lab ID yet takes the one the library knows for that filament (`filament_library.id_for`), so a roll that is added by
+    hand, by scanning or in bulk has it without anybody typing it. A roll that has one, and a roll of another brand, is returned as it is."""
+    if values.get("bambulab_id") or str(values.get("brand") or "").strip().lower() != "bambu lab":
+        return values
+    from . import filament_library                          # imported here: that module imports this one
+    found = filament_library.id_for(filament_library._rows(conn), values)
+    return {**values, "bambulab_id": found} if found else values
 
 
 def _sources_in_use() -> tuple[bool, bool]:
@@ -265,9 +277,10 @@ def _register(path, table, fields, order):
     def rows(conn) -> list:
         if table == "filament_spools":                          # with the name of the group each roll is in (`filament_groups`)
             found = conn.execute(f"{filament_groups.SPOOLS_WITH_GROUP} ORDER BY s.archived, {order}").fetchall()
-        else:
-            found = conn.execute(f"SELECT * FROM {table} ORDER BY archived, {order}"
-                                 if "archived" in fields else f"SELECT * FROM {table} ORDER BY {order}").fetchall()
+            kinds = stock.Kinds(r for r in found if not r["archived"])          # the kind of each roll, as the stock counts it (also for an archived roll)
+            return [{**_serialise(r), "kind": kinds.key(r)} for r in found]
+        found = conn.execute(f"SELECT * FROM {table} ORDER BY archived, {order}"
+                             if "archived" in fields else f"SELECT * FROM {table} ORDER BY {order}").fetchall()
         return [_serialise(r) for r in found]
 
     LISTS[path] = rows
@@ -297,6 +310,9 @@ def _register(path, table, fields, order):
                 cols, marks = ", ".join(values), ", ".join(["%s"] * len(values))
             if group:
                 values["group_id"] = filament_groups.ensure(conn, group)
+                cols, marks = ", ".join(values), ", ".join(["%s"] * len(values))
+            if table == "filament_spools":
+                values = _with_bambulab_id(conn, values)
                 cols, marks = ", ".join(values), ", ".join(["%s"] * len(values))
             row = conn.execute(f"INSERT INTO {table} ({cols}) VALUES ({marks}) RETURNING *",
                                tuple(values.values())).fetchone()
@@ -380,11 +396,27 @@ for _path, (_table, _fields, _order) in RESOURCES.items():
     _register(_path, _table, _fields, _order)
 
 
+def _bambulab_ids(conn, groups: list[dict]) -> None:
+    """A kind in stock whose rolls have no Bambu Lab ID (a roll from before the field, or typed without) takes the one the library knows for that filament
+    (`filament_library.id_for`: Bambu Lab only, by one of the kind's barcodes or by brand, material, type and colour, and none when the library is not
+    sure). What a roll holds itself (`stock.groups`) is never replaced. The library is only read when a Bambu Lab kind lacks one."""
+    missing = [g_ for g_ in groups if not g_["bambulab_id"] and str(g_["brand"] or "").strip().lower() == "bambu lab"]
+    if missing:
+        from . import filament_library                      # imported here: that module imports this one
+        rows = filament_library._rows(conn)
+        for g_ in missing:
+            for code in (*g_["barcodes"], ""):              # each barcode of the kind, then its name
+                g_["bambulab_id"] = filament_library.id_for(rows, {**g_, "barcode": code})
+                if g_["bambulab_id"]:
+                    break
+
+
 def _stock(conn) -> dict:
     """What is left, per kind of filament and per material. A kind with the notification on says at what weight it is
     announced and whether it is under that now."""
     groups = stock.groups(stock.fetch(conn))
     reservations.add_to_stock(conn, groups)               # what the open orders hold of each kind, and what is left after that
+    _bambulab_ids(conn, groups)                           # the Bambu Lab ID of each kind: its rolls' own, else the library's
     limits = lowstock.settings(preferences.shared(conn))
     materials: dict[str, dict] = {}
     for g_ in groups:
@@ -440,8 +472,8 @@ def lookup_spool():
             return jsonify({"spool": None, "stock": None, "label": label})
         row = conn.execute("SELECT * FROM filament_spools WHERE barcode = %s ORDER BY created_at DESC LIMIT 1",
                            (barcode,)).fetchone()
-        found = stock.groups(stock.fetch(conn, barcode)) if row else []
-    return jsonify({"spool": _serialise(row) if row else None, "stock": found[0] if found else None, "label": None})
+        found = stock.group_of(conn, row) if row else None
+    return jsonify({"spool": _serialise(row) if row else None, "stock": found, "label": None})
 
 
 # Details of the product, not of one roll: the same barcode means the same brand, type, material, colour,
@@ -507,8 +539,10 @@ def _from_barcode(conn, barcode: str) -> "tuple[str, dict] | None":
     if row is None:
         return None
     values = {key: row[key] for key in FROM_BARCODE}
+    # A roll has its Bambu Lab ID. A library entry calls it `filament_id`, and `_with_bambulab_id` reads it from there: the entry is the one with this barcode.
+    values["bambulab_id"] = row["bambulab_id"] if source == "roll" else ""
     values.update(barcode=barcode, remaining_g=row["roll_weight_g"], notes="")
-    return source, values
+    return source, _with_bambulab_id(conn, values)
 
 
 @bp.get("/spools/from-barcode")
@@ -520,9 +554,23 @@ def spool_from_barcode():
         with pool().read() as conn:
             label = _label_of(conn, barcode)                # a label of Spoolman names a roll that is here already: it adds nothing
             found = None if label else _from_barcode(conn, barcode)
-            stock_now = stock.groups(stock.fetch(conn, barcode)) if found else []
+            stock_now = stock.group_of(conn, found[1]) if found else None
     return jsonify({"barcode": barcode, "source": found[0] if found else None, "roll": _serialise(found[1]) if found else None,
-                    "stock": stock_now[0] if stock_now else None, "label": label})
+                    "stock": stock_now, "label": label})
+
+
+def insert_rolls(conn, values: dict, count: int, *, group_id=None) -> list:
+    """Put `count` identical, new rolls on the shelf (`values`: a roll as `RESOURCES["spools"]` validated it) and return them. **The one place that makes rolls from
+    outside the roll form** (a scan list, an invoice): the first roll takes over the notification its kind already has (`_share_notify`) and the others, being
+    the same kind, take over what it ended with. The caller holds the transaction and calls `stock_changed()` after it."""
+    values = {**values, **({"group_id": group_id} if group_id is not None else {})}
+    cols, marks = ", ".join(values), ", ".join(["%s"] * len(values))
+    first = conn.execute(f"INSERT INTO filament_spools ({cols}) VALUES ({marks}) RETURNING *", tuple(values.values())).fetchone()
+    first = _share_notify(conn, first, explicit=False, creating=True)
+    values["notify_low"] = first["notify_low"]
+    cols, marks = ", ".join(values), ", ".join(["%s"] * len(values))
+    return [first, *[conn.execute(f"INSERT INTO filament_spools ({cols}) VALUES ({marks}) RETURNING *", tuple(values.values())).fetchone()
+                     for _ in range(count - 1)]]
 
 
 @bp.post("/spools/bulk")
@@ -556,17 +604,8 @@ def add_spools_by_barcode():
             values = {**found[1], **({"price": price} if price is not None else {})}
             if values["price"] is None:                                   # a library entry without a reference price
                 raise ApiError(400, "bulk.no_price", barcode=barcode)
-            values = _validated(fields, values, partial=False)
-            if group_id is not None:
-                values["group_id"] = group_id
-            cols, marks = ", ".join(values), ", ".join(["%s"] * len(values))
-            first = conn.execute(f"INSERT INTO filament_spools ({cols}) VALUES ({marks}) RETURNING *", tuple(values.values())).fetchone()
-            first = _share_notify(conn, first, explicit=False, creating=True)       # takes over the notification its kind already has
-            values["notify_low"] = first["notify_low"]                    # the other rolls of this line are the same kind
-            cols, marks = ", ".join(values), ", ".join(["%s"] * len(values))
-            created.append(first)
-            created += [conn.execute(f"INSERT INTO filament_spools ({cols}) VALUES ({marks}) RETURNING *", tuple(values.values())).fetchone()
-                        for _ in range(count - 1)]
+            first, *others = insert_rolls(conn, _validated(fields, values, partial=False), count, group_id=group_id)
+            created += [first, *others]
             if body.get("add_to_library") is True:                        # as the roll form does: the filament goes in the library when it is not there yet
                 from . import filament_library                          # imported here: that module imports this one
                 filament_library.add_roll(conn, first)
@@ -758,7 +797,9 @@ def list_projects():
 
 
 def _project(conn, project_id) -> dict:
-    row = conn.execute("SELECT * FROM projects WHERE id = %s", (project_id,)).fetchone()
+    # The cover is read with the calculation, as the list does, so that its screen can show it at the top from the first moment.
+    row = conn.execute("SELECT *, (SELECT i.id FROM project_images i WHERE i.project_id = projects.id AND i.is_cover) AS cover_image_id "
+                       "FROM projects WHERE id = %s", (project_id,)).fetchone()
     if row is None:
         raise ApiError(404, "err.calc_not_found")
     return _project_row(row)
@@ -1017,16 +1058,17 @@ def book_stock(project_id):
         # A line names one roll but means the kind of filament: what its roll does not hold is taken from the other rolls of
         # that kind (the ones nearest to empty first), and it is only short when all of them together are.
         shelf = {str(r["id"]): r for r in stock.fetch(conn)}
+        kinds = stock.Kinds(shelf.values())
         left = {roll_id: r["remaining_g"] for roll_id, r in shelf.items()}
         short, queued = [], False
         for spool_id, grams in used.items():
             row = shelf.get(str(spool_id)) or conn.execute(
-                "SELECT id, brand, product_type, material, colour, barcode, remaining_g, bambu_id FROM filament_spools WHERE id = %s", (spool_id,)).fetchone()
+                "SELECT id, brand, product_type, material, colour, barcode, diameter_mm, remaining_g, bambu_id FROM filament_spools WHERE id = %s", (spool_id,)).fetchone()
             if row is None:
                 continue  # spool was deleted since; nothing to subtract from
             left.setdefault(str(row["id"]), row["remaining_g"])
-            kind = stock.key_of(row)
-            others = sorted((roll_id for roll_id, r in shelf.items() if roll_id != str(row["id"]) and stock.key_of(r) == kind and left[roll_id] > 0),
+            kind = kinds.key(row)
+            others = sorted((roll_id for roll_id, r in shelf.items() if roll_id != str(row["id"]) and kinds.key(r) == kind and left[roll_id] > 0),
                             key=lambda roll_id: left[roll_id])
             have, need = left[str(row["id"])] + sum(left[o] for o in others), grams
             for roll_id in [str(row["id"]), *others]:

@@ -1,12 +1,14 @@
-import { busyBadge, coverUrl, productImagesCard } from './ai-images.js';
+import { busyBadge, coverFileUrl, coverUrl, productImagesCard } from './ai-images.js';
 import { api, upload } from './api.js';
+import { comboBox } from './combobox.js';
 import { colourOf, spoolIcon } from './filament-ui.js';
 import { printerFilaments } from './haspelsync.js';
 import { formatDate, t } from './i18n.js';
 import { listingCard } from './listing.js';
+import { LINK_ICONS, isLink, linkButton, linkChip, linkRow } from './links.js';
 import { listView } from './listview.js';
 import { setDirty } from './updates.js';
-import { backLink, blurToggle, confirmDialog, eur, field, fill, fmt, foldHead, h, headAction, icon, numberInput, parseNum, spoolName, toast } from './ui.js';
+import { ROUNDINGS, backLink, blurToggle, confirmDialog, eur, field, fill, fmt, foldHead, h, headAction, icon, numberInput, parseNum, spoolName, toast } from './ui.js';
 
 // [value sent to the server, label key]
 const UNITS = [['stuks', 'unit.pieces'], ['m', 'unit.meter'], ['g', 'unit.gram']];
@@ -30,7 +32,6 @@ function kindOfUrl(url) {
     return (HOSTS.find(([pattern]) => pattern.test(host)) || [])[1] || null;
   } catch { return null; }
 }
-const isLink = (url) => /^https?:\/\/\S+$/i.test(String(url || '').trim());
 
 // Where the files of a model are kept outside this app: [kind kept by the server, label key]. A cloud drive, or a folder on a network share (a NAS).
 export const PLACE_KINDS = [['icloud', 'place.icloud'], ['gdrive', 'place.gdrive'], ['onedrive', 'place.onedrive'], ['dropbox', 'place.dropbox'], ['nas', 'place.nas'], ['other', 'place.other']];
@@ -47,15 +48,13 @@ function kindOfPlace(place) {
 /** What a place can be opened with from a page: a web address, or an smb:// address (the system opens it in its file manager). A network path or a mapped drive cannot be a link: it is copied. */
 const openable = (place) => /^(https?|smb):\/\/\S/i.test(String(place || '').trim());
 // A card of links or of file locations folds away (`foldHead`); folded, its heading shows one small icon for each that was made: what kind it is, and its name and address as the tooltip.
-const LINK_ICONS = { model: 'box', marktplaats: 'cart', bol: 'cart', etsy: 'cart', vinted: 'cart', webshop: 'cart', other: 'link' };
 const PLACE_ICONS = { icloud: 'cloud', gdrive: 'cloud', onedrive: 'cloud', dropbox: 'cloud', nas: 'nas', other: 'folder' };
 function fillChips(target, entries) {
   fill(target, entries.map((e) => h('span', { class: 'fold-chip', title: e.title }, icon(e.icon))),
     entries.length ? h('span', { class: 'sr-only' }, entries.map((e) => e.title).join('; ')) : null);       // a screen reader gets the same as a tooltip
 }
-/** The links of a model as small buttons that open in a new tab. */
-const linkChips = (links) => (links && links.length ? h('span', { class: 'link-chips' }, links.map((link) => h('a', { class: 'link-chip', href: link.url,
-  target: '_blank', rel: 'noopener noreferrer', title: link.url }, icon('external'), h('span', {}, linkName(link))))) : null);
+/** The links of a model as small buttons that open in a new tab, each with the icon of its kind. */
+const linkChips = (links) => (links && links.length ? h('span', { class: 'link-chips' }, links.map((link) => linkChip({ kind: link.kind, name: linkName(link), url: link.url }))) : null);
 
 // --- list -----------------------------------------------------------------------
 
@@ -90,9 +89,9 @@ export function projectListView(ctx) {
       { label: t('listing.column'), sort: 'sale', cls: 'num', cell: (p) => (p.for_sale ? (p.listing_price === null ? h('span', { class: 'badge' }, t('listing.badge')) : eur(p.listing_price)) : '—') },
       { label: t('calc.links'), cls: 'nowrap', wide: true, cell: (p) => linkChips(p.links) || h('span', { class: 'muted' }, '—') },
       { label: t('sort.updated'), sort: 'updated', cls: 'nowrap', wide: true, cell: (p) => dateFmt(p.updated_at) }],
-    tile: (p) => h('a', { class: 'glass card item link-card', href: href(p) },
+    tile: (p) => h('article', { class: 'glass card item link-card' },
       h('div', { class: 'item-head' }, cover(p),
-        h('div', { class: 'grow' }, h('h3', {}, h('span', { class: 'badge' }, `#${p.number}`), ' ', p.name, badges(p),
+        h('div', { class: 'grow' }, h('h3', {}, h('span', { class: 'badge' }, `#${p.number}`), ' ', h('a', { class: 'stretched', href: href(p) }, p.name), badges(p),
           p.for_sale ? h('span', { class: 'badge' }, p.listing_price === null ? t('listing.badge') : t('listing.badge_price', { price: eur(p.listing_price) })) : null),
           h('p', { class: 'muted' }, dateFmt(p.updated_at)))),
       h('dl', { class: 'stats' },
@@ -100,8 +99,8 @@ export function projectListView(ctx) {
         Number(p.vat_pct) > 0
           ? h('div', {}, h('dt', {}, t('calc.sell_incl', { vat: fmt(p.vat_pct) })), h('dd', {}, eur(p.totals.sell_price_incl_vat)))
           : (priced(p) ? h('div', {}, h('dt', {}, t('calc.sell')), h('dd', {}, eur(p.totals.sell_price))) : null)),
-      // Not links of their own here: the whole tile is one link, and a link inside a link is not allowed.
-      p.links.length ? h('p', { class: 'muted footnote' }, p.links.map(linkName).join(' · ')) : null),
+      // The tile as a whole opens the model: its name is a link that covers it (`.stretched`), not the tile itself, because a link inside a link is not allowed. So the links of the model can be links here.
+      p.links.length ? h('div', { class: 'tile-links' }, linkChips(p.links)) : null),
     empty: t('calc.none_yet'), noMatch: t('calc.no_match'),
   });
   api('GET', '/api/projects').then((items) => view.setItems(items.map((p) => ({ ...p, links: p.links || [] })))).catch((e) => toast(e.message, 'error'));
@@ -116,8 +115,10 @@ export function projectListView(ctx) {
 
 // --- editor ---------------------------------------------------------------------
 
-// "Bambu ABS Basis Black · ABS · 1.430 g op voorraad (3 rollen)": a kind of filament, not a roll, so three rolls of it are one choice.
-const stockLabel = (g) => [spoolName(g), g.material,
+// "Bambu ABS Basis Black · ABS · ID 10103 · 1.430 g op voorraad (3 rollen)": a kind of filament, not a roll, so three rolls of it are one choice. The ID is the Bambu Lab ID
+// (the shop's number for the colour): what the rolls hold, else what the library knows for that filament, and it is left out where there is none.
+const idText = (id) => (id ? `${t('library.id_short')} ${id}` : null);
+const stockLabel = (g) => [spoolName(g), g.material, idText(g.bambulab_id),
   g.roll_count > 1 ? t('calc.in_stock_rolls', { grams: fmt(g.remaining_g, 0), n: g.roll_count }) : t('calc.in_stock', { grams: fmt(g.remaining_g, 0) })].filter(Boolean).join(' · ');
 const HEX_COLOUR = /^#[0-9a-f]{6}$/i;
 /** A colour as `#rrggbb`: a slicer may write capitals, or a fourth pair for opacity. '' for anything that is no colour. */
@@ -143,7 +144,7 @@ function fromSaved(project) {
   const d = project.data || {};
   const str = (v) => (v == null ? '' : String(v));
   return {
-    id: project.id, number: project.number, name: project.name, notes: project.notes, object_description: project.object_description || '', margin_pct: str(project.margin_pct),
+    id: project.id, number: project.number, name: project.name, notes: project.notes, object_description: project.object_description || '', margin_pct: str(project.margin_pct), price_rounding: project.price_rounding || 'none',
     // the files the filament is worked out from; of each: which plate is chosen (ALL_PLATES for all), and for a file without slicer
     // data the material and fill its weight is estimated with
     files: ((project.calc_files || []).length ? project.calc_files : (project.file_id ? [project.file_id] : []))
@@ -175,7 +176,7 @@ export function projectEditorView(id, navigate, ctx = { prefs: {}, setPrefs: asy
 
 function buildEditor({ spools, stock, printers, tariffs, packaging, parts, accessories, project, listed, navigate, ctx, spoolman, haspelsync }) {
   const state = project ? fromSaved(project) : {
-    id: null, name: '', notes: '', object_description: '', margin_pct: '0', stock_booked_at: null, files: [], models: [], links: [], file_refs: [],
+    id: null, name: '', notes: '', object_description: '', margin_pct: '0', price_rounding: ctx.prefs.price_rounding || 'none', stock_booked_at: null, files: [], models: [], links: [], file_refs: [],
     vat_pct: ctx.prefs.vat_pct ?? '21',
     filament: [blankFilament()], parts: [], depreciation: [], energy: [],
   };
@@ -216,7 +217,7 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
 
   const payload = () => ({
     name: state.name, notes: state.notes, object_description: state.object_description, margin_pct: parseNum(state.margin_pct),
-    vat_pct: parseNum(state.vat_pct), price_rounding: 'none',      // rounding is decided per order
+    vat_pct: parseNum(state.vat_pct), price_rounding: state.price_rounding,      // the selling price is decided here, rounding included; an order takes it over
     file_id: state.files.length ? state.files[0].file_id : null,
     calc_files: state.files.map((f) => f.file_id),
     models: state.models.map((m) => ({ file_id: m.file_id, label: m.label.trim() })),
@@ -321,12 +322,15 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
   function filamentPicker(r) {
     const mine = new Set(state.depreciation.map((d) => d.printer_id).filter(Boolean));
     const groups = [...inPrinter].sort((a, b) => Number(mine.has(b.printer_id)) - Number(mine.has(a.printer_id)));
-    const kind = kindOf(r.spool_id)?.key || '';
-    return h('select', { onchange: (e) => pick(r, e.target.value) },
-      h('option', { value: '', selected: kind === '' }, t('calc.manual')),
-      stock.map((g) => h('option', { value: g.key, selected: g.key === kind }, stockLabel(g))),
-      groups.map((g) => h('optgroup', { label: t(g.connected ? 'calc.in_printer' : 'calc.in_printer_offline', { name: g.name }) },
-        g.slots.map((s) => h('option', { value: `${PRINTER}${g.printer_id}|${s.label}` }, slotText(s))))));
+    // A pull-down that can be typed in: by name, material, the Bambu Lab ID or a barcode, whichever words, in any order.
+    return comboBox({
+      value: kindOf(r.spool_id)?.key || '', placeholder: t('calc.roll_search'), empty: t('calc.roll_none'), onPick: (value) => pick(r, value),
+      options: [
+        { value: '', label: t('calc.manual') },
+        ...stock.map((g) => ({ value: g.key, label: stockLabel(g), search: `${stockLabel(g)} ${(g.barcodes || []).join(' ')}`, swatch: colourOf(g) })),
+        ...groups.flatMap((g) => g.slots.map((s) => ({ value: `${PRINTER}${g.printer_id}|${s.label}`, label: slotText(s), swatch: colourCode(s.colours?.[0]) || null,
+          group: t(g.connected ? 'calc.in_printer' : 'calc.in_printer_offline', { name: g.name }) }))),
+      ] });
   }
 
   /** A filament that is in a printer becomes the line: the roll it is when it is a spool of Spoolman that this app mirrored, or the roll the Bambu cloud says is in that slot (then it is that roll, with its price), else the kind in stock that
@@ -549,7 +553,7 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
   // Takes the filament and the hours from the slicer into the calculation: a line per filament of the file, each on the kind in
   // stock with its material and colour (and priced from it), whole print hours, and a printer line with depreciation and energy.
   function adoptSliced(plate, auto = false, estimated = []) {
-    state.filament = [...plate.filaments.map((f) => filamentRow(`${f.type} ${f.color}`.trim() || t('calc.filament'), f.grams, f.type, f.color)), ...estimated];
+    state.filament = [...plate.filaments.map((f) => filamentRow(`${f.type} ${f.identity?.colour || f.color}`.trim() || t('calc.filament'), f.grams, f.type, f.color)), ...estimated];
     const notes = [];
     let whole = null;
     if (plate.hours) {
@@ -599,32 +603,31 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
   const MAX_LINKS = 12;
   const linksBox = h('div', { class: 'glass card stack line-group links' });
   const linkIcons = h('span', { class: 'fold-icons' });          // in the heading, shown while the card is folded; made again when a link changes, so it never lags behind
-  const drawLinkIcons = () => fillChips(linkIcons, state.links.filter((l) => l.url.trim()).map((l) => ({ icon: LINK_ICONS[l.kind] || 'link', title: `${linkName(l)} · ${l.url.trim()}` })));
+  const drawLinkIcons = () => fillChips(linkIcons, state.links.filter((l) => l.url.trim()).map((l) => ({ icon: LINK_ICONS[l.kind] || LINK_ICONS.other, title: `${linkName(l)} · ${l.url.trim()}` })));
+  // A link that is made is a button that opens it, with the icons for editing and removing it behind it (`linkRow`); a new one, or one that is not an address, shows its fields.
   function drawLinks() {
     const rows = state.links.map((link, i) => {
-      const openLink = h('a', { class: 'btn tool icon-only', target: '_blank', rel: 'noopener noreferrer', title: t('file.open_link'), 'aria-label': t('file.open_link') }, icon('external'));
       const kind = select(LINK_KINDS.map(([value, label]) => [value, t(label)]), link.kind, (v) => { link.kind = v; link.picked = true; touch(); drawLinkIcons(); });
-      const mark = () => {
-        if (isLink(link.url)) openLink.href = link.url.trim(); else openLink.removeAttribute('href');
-        openLink.setAttribute('aria-disabled', String(!isLink(link.url)));
-      };
       const url = h('input', { type: 'url', inputmode: 'url', value: link.url, maxlength: 500, placeholder: t('file.link_ph'), oninput: (e) => {
         link.url = e.target.value;
         const guess = kindOfUrl(link.url.trim());
         if (guess && !link.picked) { link.kind = guess; kind.value = guess; }       // until a kind was chosen by hand
-        mark(); touch(); drawLinkIcons();
+        touch(); drawLinkIcons();
       } });
-      mark();
-      return h('div', { class: 'line weblink' },
-        field(t('file.link_kind'), kind),
-        field(t('file.link_url'), url),
-        field(t('file.link_label'), textInput(link, 'label', { maxlength: 60, placeholder: t('file.link_label_ph'), onchange: drawLinkIcons })),
-        h('div', { class: 'row-actions' }, openLink, removeBtn(t('file.link_remove'), () => { state.links.splice(i, 1); touch(); drawLinks(); })));
+      return linkRow({
+        editing: link.editing, editClass: 'line weblink',
+        show: () => linkButton({ kind: link.kind, name: linkName(link), url: link.url }),
+        fields: () => [field(t('file.link_kind'), kind), field(t('file.link_url'), url),
+          field(t('file.link_label'), textInput(link, 'label', { maxlength: 60, placeholder: t('file.link_label_ph'), onchange: drawLinkIcons }))],
+        filled: () => link.url.trim() !== '', ok: () => isLink(link.url),
+        remove: () => { state.links.splice(i, 1); touch(); drawLinks(); },
+        onToggle: (open) => { link.editing = open; drawLinkIcons(); },
+      });
     });
     const add = () => {
-      state.links.push({ kind: state.links.some((l) => l.kind === 'model') ? 'other' : 'model', label: '', url: '' });
+      state.links.push({ kind: state.links.some((l) => l.kind === 'model') ? 'other' : 'model', label: '', url: '', editing: true });
       drawLinks();
-      linksBox.querySelector('.line:last-child input[type=url]')?.focus();
+      linksBox.querySelector('.lines > :last-child input[type=url]')?.focus();
     };
     drawLinkIcons();
     fill(linksBox,
@@ -745,7 +748,13 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
         h('ul', { class: 'plain-list' }, plate.filaments.map((fl) => {
           const dot = h('span', { class: 'dot', 'aria-hidden': 'true' });
           if (colourCode(fl.color)) dot.style.background = colourCode(fl.color);
-          return h('li', { class: 'row' }, dot, `${fl.type || t('calc.filament')} ${fl.color}`.trim(), h('span', { class: 'muted' }, `· ${fmt(fl.grams, 1)} g`));
+          // What the file only says as a material and a colour code is named when the installation knows the filament (`identity`, from the shelf, the library or SpoolmanDB): its
+          // English colour name and the Bambu Lab ID.
+          const who = fl.identity;
+          return h('li', { class: 'row' }, dot, `${fl.type || t('calc.filament')} ${fl.color}`.trim(),
+            who ? h('strong', { class: 'file-identity', title: [t('file.identified'), who.brand, who.product_type].filter(Boolean).join(' · ') }, who.colour || null) : null,
+            who && idText(who.bambulab_id) ? h('span', { class: 'muted' }, `· ${idText(who.bambulab_id)}`) : null,
+            h('span', { class: 'muted' }, `· ${fmt(fl.grams, 1)} g`));
         })));
       } else if (a.volume_cm3) {
         const estimate = h('output', { class: 'cost' }, '…');
@@ -806,6 +815,8 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
 
   const nameInput = textInput(state, 'name', { required: true, maxlength: 120, placeholder: t('calc.name_ph') });
   const marginInput = numberInput(state.margin_pct, bind(state, 'margin_pct'), { class: 'private' });
+  const roundingSelect = h('select', { onchange: (e) => bind(state, 'price_rounding')(e.target.value) },
+    ROUNDINGS.map(([v, k]) => h('option', { value: v, selected: state.price_rounding === v }, t(k))));
   const vatInput = numberInput(state.vat_pct, bind(state, 'vat_pct'), { list: 'vat-presets' });
   const vatPresets = h('datalist', { id: 'vat-presets' }, ['0', '9', '21'].map((v) => h('option', { value: v })));
   const notes = h('textarea', { rows: 2, oninput: (e) => bind(state, 'notes')(e.target.value) }, state.notes || '');
@@ -849,10 +860,23 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
     }
     for (const f of state.files) {
       for (const plate of f.meta?.analysis?.plates || []) {
-        for (const fl of plate.filaments || []) add(colourCode(fl.color), [fl.type, fl.color].filter(Boolean).join(' '));
+        for (const fl of plate.filaments || []) add(colourCode(fl.color), [fl.type, fl.identity?.colour || fl.color].filter(Boolean).join(' '));
       }
     }
     return found;
+  };
+  // The cover at the top of the screen, the whole picture (the list shows it small). It is there from the first moment, because the model comes with its
+  // cover, and follows the pictures card below it when another picture is made the cover or the cover is removed. Drawn again only when it changes: the
+  // card tells us after every read, and a picture that is replaced by itself flickers.
+  let coverId = (ctx.aiImages && state.id && project && project.cover_image_id) || null;
+  let coverShown;
+  const coverBox = h('div', { class: 'glass card model-cover', hidden: true });
+  const drawCover = () => {
+    const wanted = ctx.aiImages && state.id ? coverId : null;
+    if (wanted === coverShown) return;
+    coverShown = wanted;
+    coverBox.hidden = !wanted;
+    fill(coverBox, wanted ? h('img', { src: coverFileUrl(wanted), alt: t('ai.cover'), decoding: 'async' }) : null);
   };
   // What the model is offered for sale as (listing.js). The price there is typed; the calculation only advises one, and says what it costs.
   if (state.id) {
@@ -871,12 +895,14 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
           : state.files.map((f, i) => ({ fileId: f.file_id, label: f.meta ? f.meta.filename : `${t('file.model')} ${i + 1}` })),
         colour: modelColour(),
         colours: printColours(),
-      }));
+      }),
+      (id) => { coverId = id; drawCover(); });
     drawFile();                                       // the file card has a button that leads to it
   }
 
   redraw();
   recalc();
+  drawCover();
   // What is in the printers: asked now that the screen is up, and only when there is a HaspelSync and a printer here names one. When it arrives and nothing has been touched yet, the lines are
   // drawn again to offer it; otherwise (someone is typing) it is there from the next redraw.
   if (haspelsync && printers.some((p) => p.haspelsync_serial)) printerFilaments().then((groups) => { inPrinter = groups; if (!dirty) redraw(); });
@@ -888,12 +914,14 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
       actions),
     h('div', { class: 'editor-grid' },
       h('div', { class: 'stack' },
+        coverBox,
         h('div', { class: 'glass card stack' },
           field(t('calc.project'), nameInput),
           h('div', { class: 'two even' },
             field(t('calc.margin_field'), marginInput, t('calc.margin_hint')),
             field(t('calc.vat_field'), vatInput, t('calc.vat_hint'))),
           vatPresets,
+          field(t('calc.rounding_field'), roundingSelect, t('calc.rounding_hint')),
           h('div', { class: 'two even' },
             field(t('common.notes'), notes),
             field(t('calc.object_description'), objectDescription, t('calc.object_description_hint')))),

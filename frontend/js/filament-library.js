@@ -1,11 +1,15 @@
 import { api, downloadFile, upload } from './api.js';
-import { formatDate, getLanguage, t } from './i18n.js';
+import { formatDate, formatDateTime, getLanguage, t } from './i18n.js';
 import { colourOf, spoolIcon } from './filament-ui.js';
 import { libraryConfig, libraryName, openForm } from './resources.js';
-import { confirmDialog, enhanceDialog, eur, fill, fmt, foldHead, h, icon, saveBlob, toast } from './ui.js';
+import { mergeList } from './merge-plan.js';
+import { askText, confirmDialog, enhanceDialog, eur, fill, fmt, foldHead, h, icon, saveBlob, toast } from './ui.js';
 import { spoolmanDbCard } from './spoolmandb.js';
 
 const norm = (v) => String(v || '').trim().toLowerCase();
+
+/** What an entry is called when two of them differ only by their spool: the name as the invoice preview shows it, with "met spoel" for the one that is not a refill. */
+const entryName = (e) => libraryName(e) + (e.refill ? '' : ` · ${t('library.spool_short')}`);
 
 // What an entry says besides its name: the supplier's ID, the SKU, the specs and the reference price.
 function details(e) {
@@ -19,9 +23,52 @@ function details(e) {
   ].filter(Boolean).join(' · ');
 }
 
+/** Entries are one colour only when they are of one brand, one material and one line ("Basic" says nothing: it is the line of an entry that names none). The server
+ * decides (`filament_names.chosen_plan`); this only keeps a person from picking what it would refuse. */
+const kindOf = (e) => [norm(e.brand), norm(e.material), norm(e.product_type) === 'basic' ? '' : norm(e.product_type)].join('|');
+
+/** The entries `ids`, picked in the list, become one colour: in the library, on the shelf and, while Spoolman is in use, in Spoolman (`POST /api/filament-library/merge-colours`).
+ * It asks for the name (the server proposes the English one), shows what that changes, and does exactly that after a yes. True when something was done. */
+async function mergeColours(ids) {
+  const url = '/api/filament-library/merge-colours';
+  try {
+    let plan = await api('POST', `${url}?dry_run=1`, { ids });
+    const colour = await askText(t('library.merge_ask', { n: plan.chosen }), { value: plan.colour, label: t('filament.colour'), confirm: t('library.merge_next'), maxlength: 40,
+      hint: t('library.merge_ask_hint') });
+    if (colour === null) return false;
+    if (colour !== plan.colour) plan = await api('POST', `${url}?dry_run=1`, { ids, colour });
+    const counts = (run) => ({ colour: run.colour, library: run.library.renamed + run.library.merged, merged: run.library.merged, rolls: run.rolls.renamed,
+      spoolman: run.spoolman.renamed, filaments: run.spoolman.merged, spools: run.spoolman.moved });
+    const sp = plan.spoolman;
+    if (!counts(plan).library && !plan.rolls.renamed && !sp.renamed && !sp.merged) { toast(t('library.merge_nothing', counts(plan))); return false; }
+    const rest = [sp.left ? t('spoolman.push_left', { left: sp.left }) : null, plan.library.skipped ? t('spoolman.merge_skipped', { n: plan.library.skipped }) : null]
+      .filter(Boolean).join(' ');
+    // Deleting a duplicate filament in Spoolman cannot be undone: the question says so in the words of the other merge button.
+    const inSpoolman = !sp.enabled ? null : [sp.renamed ? t('library.merge_spoolman_names', counts(plan)) : null, sp.merged ? t('spoolman.merge_delete', counts(plan)) : null,
+      !sp.renamed && !sp.merged ? t('library.merge_spoolman_none') : null].filter(Boolean).join(' ');
+    const summary = [t('library.merge_confirm', counts(plan)), inSpoolman, rest].filter(Boolean).join(' ');
+    if (!(await confirmDialog(h('div', { class: 'stack' }, h('p', {}, summary), mergeList(plan)), t('spoolman.merge_do')))) return false;
+    const done = await api('POST', url, { ids, colour: plan.colour });
+    toast([t('library.merge_done', counts(done)), done.spoolman.enabled ? t('library.merge_done_spoolman', counts(done)) : null,
+      done.spoolman.kept ? t('spoolman.merge_kept', { n: done.spoolman.kept }) : null, rest].filter(Boolean).join(' '));
+    return true;
+  } catch (err) { toast(err.message, 'error'); return false; }
+}
+
 /** The list of filaments in the library, with a search box. */
 function listCard(state) {
   const body = h('div', { class: 'stack' });
+  let selecting = false;                                     // *Kleuren samenvoegen*: the rows get a box, and a bar says what can be done with the ones picked
+  const chosen = new Set();
+  const bar = h('div', { class: 'bulk-bar', role: 'region', 'aria-label': t('list.selection'), hidden: true });
+  const mergeButton = state.admin ? h('button', { class: 'btn', type: 'button', 'aria-pressed': 'false', onclick: () => setSelecting(!selecting) },
+    icon('checklist'), h('span', {}, t('library.merge'))) : null;
+  const setSelecting = (on) => {
+    selecting = on;
+    if (!on) chosen.clear();
+    mergeButton?.setAttribute('aria-pressed', String(on));
+    draw();
+  };
   const count = h('p', { class: 'muted', 'aria-live': 'polite' });
   const search = h('input', { type: 'text', autocomplete: 'off', 'aria-label': t('library.search'), placeholder: t('library.search'),
     oninput: () => draw() });
@@ -30,13 +77,26 @@ function listCard(state) {
     const needle = norm(search.value);
     const shown = state.items.filter((e) => !needle || norm([libraryName(e), e.filament_id, e.sku, e.barcode, e.colour].join(' ')).includes(needle));
     count.textContent = state.items.length ? t('library.count', { n: shown.length }) : '';
+    bar.hidden = !selecting;
+    if (selecting) {
+      fill(bar, h('span', { class: 'bulk-count', role: 'status' }, t('list.selected_n', { n: chosen.size })), h('span', { class: 'grow' }),
+        h('button', { class: 'btn tool primary', type: 'button', disabled: !chosen.size, onclick: async () => { if (await mergeColours([...chosen])) { setSelecting(false); state.reload(); } } },
+          h('span', {}, t('library.merge_pick'))),
+        h('button', { class: 'btn tool bulk-done', type: 'button', onclick: () => setSelecting(false) }, t('list.select_done')));
+    }
     search.hidden = state.items.length < 6;
     if (!shown.length) {
       fill(body, h('p', { class: 'muted' }, state.items.length ? t('library.no_match') : t('library.empty')));
       return;
     }
+    const first = state.items.find((e) => chosen.has(e.id));
+    const box = (e) => {
+      const ok = !first || kindOf(first) === kindOf(e);                      // only what can be one colour with what is picked
+      return h('input', { type: 'checkbox', class: 'select-box', checked: chosen.has(e.id), disabled: !ok, title: ok ? null : t('library.merge_other_kind'),
+        'aria-label': t('list.select_row', { name: libraryName(e) }), onchange: (ev) => { if (ev.target.checked) chosen.add(e.id); else chosen.delete(e.id); draw(); } });
+    };
     fill(body, h('ul', { class: 'plain-list' }, shown.map((e) => h('li', { class: 'list-row' },
-      h('div', { class: 'item-head' }, spoolIcon(colourOf(e), 30),
+      h('div', { class: 'item-head' }, selecting ? box(e) : null, spoolIcon(colourOf(e), 30),
         h('div', { class: 'grow' }, h('strong', {}, libraryName(e)), h('p', { class: 'muted' }, details(e)))),
       h('div', { class: 'row' },
         h('button', { class: 'btn small', type: 'button', onclick: () => openForm(libraryConfig(), e, state.reload) }, t('common.edit')),
@@ -49,40 +109,74 @@ function listCard(state) {
   draw();
   return h('div', { class: 'glass card stack' },
     h('div', { class: 'row between' }, h('h2', {}, t('library.title')),
-      h('button', { class: 'btn primary', type: 'button', onclick: () => openForm(libraryConfig(), null, state.reload) }, icon('plus'), h('span', {}, t('library.add')))),
-    h('p', { class: 'muted' }, t('library.intro')), h('div', { class: 'field' }, search), count, body);
+      h('div', { class: 'row' }, mergeButton,
+        h('button', { class: 'btn primary', type: 'button', onclick: () => openForm(libraryConfig(), null, state.reload) }, icon('plus'), h('span', {}, t('library.add'))))),
+    h('p', { class: 'muted' }, t('library.intro')), state.admin ? h('p', { class: 'hint' }, t('library.merge_hint')) : null, h('div', { class: 'field' }, search), bar, count, body);
 }
 
-/** The lines of an invoice, to choose from: what goes in the library. The rolls on the shelf are never touched from here. */
+const MAX_ROLLS = 200;                                    // BULK_MAX_ROLLS of the server: what one delivery may hold
+
+/** The lines of an invoice, to choose from: what goes in the library and how many rolls go on the shelf (by default the number the invoice says). Nothing happens
+ * until *Verwerken*. An invoice that was read in before says so, and then puts nothing on the shelf unless the owner switches it on again. What is done is kept
+ * (`invoice_imports`, shown by `importsCard`), so it can be checked against the invoice. */
 function invoiceDialog(invoice, onDone) {
-  const rows = invoice.lines.map((line) => ({
-    line, add: h('input', { type: 'checkbox', class: 'toggle', role: 'switch', checked: true, 'aria-label': t('library.invoice_add') }) }));
+  const earlier = invoice.already_imported || [];
+  const shelfDone = earlier.some((e) => e.rolls_added > 0);
+  const rows = invoice.lines.map((line) => {
+    const stock = h('input', { type: 'checkbox', class: 'toggle', role: 'switch', checked: !shelfDone && line.quantity > 0, 'aria-label': t('library.invoice_shelf') });
+    const count = h('input', { type: 'number', min: '0', max: String(MAX_ROLLS), step: '1', inputmode: 'numeric', value: String(line.quantity), disabled: !stock.checked,
+      class: 'roll-count', 'aria-label': t('library.invoice_shelf_count') });
+    return { line, stock, count, add: h('input', { type: 'checkbox', class: 'toggle', role: 'switch', checked: true, 'aria-label': t('library.invoice_add') }) };
+  });
   const error = h('p', { class: 'error', role: 'alert', hidden: true });
+  const total = h('p', { class: 'muted', 'aria-live': 'polite' });
+  const shelf = () => {
+    const n = rows.reduce((sum, r) => sum + (r.stock.checked ? Math.max(0, Math.trunc(Number(r.count.value)) || 0) : 0), 0);
+    total.textContent = t('library.invoice_shelf_total', { n });
+  };
+  for (const r of rows) r.stock.addEventListener('change', () => { r.count.disabled = !r.stock.checked; shelf(); });
+  for (const r of rows) r.count.addEventListener('input', shelf);
+  shelf();
   const apply = async () => {
-    const lines = rows.filter((r) => r.add.checked).map((r) => r.line);
-    if (!lines.length) { error.textContent = t('library.invoice_none'); error.hidden = false; return; }
+    error.hidden = true;
+    const lines = [];
+    for (const { line, add, stock, count } of rows) {
+      const n = stock.checked ? Number(count.value) : 0;
+      if (!Number.isInteger(n) || n < 0 || n > MAX_ROLLS) { error.textContent = t('library.invoice_bad_count', { max: MAX_ROLLS }); error.hidden = false; count.focus(); return; }
+      lines.push({ ...line, library: add.checked, stock_quantity: n });
+    }
+    if (!lines.some((l) => l.library || l.stock_quantity)) { error.textContent = t('library.invoice_none'); error.hidden = false; return; }
+    const meta = { invoice_number: invoice.invoice_number, order_number: invoice.order_number, invoice_date: invoice.invoice_date, total: invoice.total, lines_total: invoice.lines_total };
     try {
-      const done = await api('POST', '/api/filament-library/invoice/apply', { lines });
+      const done = await api('POST', '/api/filament-library/invoice/apply', { lines, invoice: meta });
       dialog.close();
-      toast(t('library.import_done', done));
+      toast([t('library.import_done', done), done.rolls ? t('library.invoice_rolls_done', { n: done.rolls }) : ''].filter(Boolean).join(' '));
       onDone();
     } catch (e) { error.textContent = e.message; error.hidden = false; }
   };
+  const last = earlier[earlier.length - 1];
   const dialog = enhanceDialog(h('dialog', { class: 'glass sheet' },
     h('div', { class: 'stack' },
       h('h2', {}, t('library.invoice_title', { number: invoice.invoice_number || invoice.order_number || '' })),
       h('p', { class: 'muted' }, t('library.invoice_meta', { order: invoice.order_number || '?', date: invoice.invoice_date ? formatDate(invoice.invoice_date, { dateStyle: 'medium' }) : '?' })),
+      last ? h('p', { class: 'notice', role: 'status' }, t(shelfDone ? 'library.invoice_again_shelf' : 'library.invoice_again_library',
+        { date: formatDateTime(last.imported_at, { dateStyle: 'medium', timeStyle: 'short' }), rolls: earlier.reduce((sum, e) => sum + e.rolls_added, 0) })) : null,
       ...invoice.warnings.map((text) => h('p', { class: 'notice', role: 'status' }, text)),
       invoice.skipped.length ? h('p', { class: 'muted' }, t('library.invoice_skipped', { names: invoice.skipped.join(', ') })) : null,
       h('p', { class: 'hint' }, t('library.invoice_hint_library')),
-      h('ul', { class: 'plain-list' }, rows.map(({ line, add }) => h('li', { class: 'list-row' },
+      total,
+      h('ul', { class: 'plain-list' }, rows.map(({ line, add, stock, count }) => h('li', { class: 'list-row' },
         h('div', { class: 'item-head' }, spoolIcon(colourOf(line), 30),
-          h('div', { class: 'grow' }, h('strong', {}, libraryName(line)),
-            h('p', { class: 'muted' }, [line.filament_id ? `${t('library.id_short')} ${line.filament_id}` : null,
-              t('library.invoice_price', { price: eur(line.price) })].filter(Boolean).join(' · ')),
+          h('div', { class: 'grow' }, h('strong', {}, entryName(line)),
+            h('p', { class: 'muted' }, [line.filament_id ? `${t('library.id_short')} ${line.filament_id}` : null, line.sku ? `${t('library.sku_short')} ${line.sku}` : null].filter(Boolean).join(' · ')),
+            h('p', { class: 'muted' }, t('library.invoice_price', { price: eur(line.price) })),
+            h('p', { class: 'muted' }, t('library.invoice_paid', { price: eur(line.paid) })),
             h('p', { class: 'muted' }, line.barcode ? t('library.invoice_barcode', { code: line.barcode }) : t('library.invoice_no_barcode')),
             line.library_id ? h('p', { class: 'muted' }, t('library.invoice_known')) : null)),
-        h('label', { class: 'check' }, add, t('library.invoice_add'))))),
+        h('div', { class: 'stack' },
+          h('label', { class: 'check' }, add, t('library.invoice_add')),
+          h('label', { class: 'check' }, stock, t('library.invoice_shelf')),
+          h('label', { class: 'row' }, count, h('span', { class: 'muted' }, t('library.invoice_shelf_of', { n: line.quantity }))))))),
       error,
       h('div', { class: 'row end' },
         h('button', { class: 'btn', type: 'button', onclick: () => dialog.requestClose() }, t('common.cancel')),
@@ -167,6 +261,95 @@ function contributeDialog({ entries, already_there: known }, base) {
   dialog.showModal();
 }
 
+/** Rolls that fit more than one entry (a refill and a roll with spool): the owner says which one each is, comparing the roll with the invoice data of every
+ * entry it could be (name, ID, SKU, reference price and barcode, as the invoice preview shows them). A choice completes that entry from the roll and gives the
+ * roll the entry's barcode; a roll left on *Overslaan* is only read. Nothing happens until *Toepassen*. */
+function unclearDialog(counts, onDone) {
+  const rows = counts.unclear_rolls.map((roll) => {
+    const name = `pick-${roll.id}`;
+    return { roll, skip: h('input', { type: 'radio', name, value: '', checked: true }),
+      options: roll.candidates.map((entry) => ({ entry, input: h('input', { type: 'radio', name, value: entry.id }) })) };
+  });
+  const error = h('p', { class: 'error', role: 'alert', hidden: true });
+  // A roll that has a barcode of its own, or belongs to Spoolman or the Bambu cloud, keeps it (`taggable` is the server's word).
+  const note = (roll, entry) => {
+    if (!roll.taggable) return t('library.unclear_fixed');
+    return entry.barcode ? t('library.unclear_tag', { code: entry.barcode }) : t('library.unclear_no_tag');
+  };
+  const apply = async () => {
+    const choices = {};
+    for (const { roll, options } of rows) {
+      const picked = options.find((o) => o.input.checked);
+      if (picked) choices[roll.id] = picked.entry.id;
+    }
+    if (!Object.keys(choices).length && !counts.added && !counts.updated) { error.textContent = t('library.unclear_none'); error.hidden = false; return; }
+    try {
+      const done = await api('POST', '/api/filament-library/from-rolls', { choices });
+      dialog.close();
+      toast([t('library.from_rolls_done', done), done.tagged ? t('library.from_rolls_tagged', done) : '', done.unclear ? t('library.from_rolls_unclear', { n: done.unclear }) : ''].filter(Boolean).join(' '));
+      onDone();
+    } catch (e) { error.textContent = e.message; error.hidden = false; }
+  };
+  const dialog = enhanceDialog(h('dialog', { class: 'glass sheet' },
+    h('div', { class: 'stack' },
+      h('h2', {}, t('library.unclear_title')),
+      h('p', { class: 'muted' }, t('library.unclear_intro', { n: rows.length })),
+      counts.added || counts.updated ? h('p', { class: 'muted' }, [counts.added ? t('library.unclear_added', { n: counts.added }) : '', counts.updated ? t('library.unclear_updated', { n: counts.updated }) : ''].filter(Boolean).join(' ')) : null,
+      h('p', { class: 'hint' }, t('library.unclear_hint')),
+      h('ul', { class: 'plain-list' }, rows.map(({ roll, skip, options }) => h('li', { class: 'list-row' }, h('div', { class: 'stack pick-roll' },
+        h('div', { class: 'item-head' }, spoolIcon(colourOf(roll), 30),
+          h('div', { class: 'grow' }, h('strong', {}, libraryName(roll)),
+            h('p', { class: 'muted' }, [`${fmt(roll.roll_weight_g, 0)} g · ${fmt(roll.diameter_mm)} mm`, t('library.unclear_paid', { price: eur(roll.price) }),
+              t('library.unclear_left', { g: fmt(roll.remaining_g, 0) })].join(' · ')),
+            h('p', { class: 'muted' }, roll.barcode ? t('library.invoice_barcode', { code: roll.barcode }) : t('library.unclear_roll_no_barcode')))),
+        h('fieldset', { class: 'pick-list' }, h('legend', { class: 'muted' }, t('library.unclear_pick')),
+          options.map(({ entry, input }) => h('label', { class: 'check pick' }, input,
+            h('div', { class: 'grow' }, h('strong', {}, entryName(entry)), h('p', { class: 'muted' }, details(entry)),
+              h('p', { class: 'muted' }, entry.barcode ? t('library.invoice_barcode', { code: entry.barcode }) : t('library.invoice_no_barcode')),
+              h('p', { class: 'hint' }, note(roll, entry))))),
+          h('label', { class: 'check pick' }, skip, t('library.unclear_skip'))))))),
+      error,
+      h('div', { class: 'row end' },
+        h('button', { class: 'btn', type: 'button', onclick: () => dialog.requestClose() }, t('common.cancel')),
+        h('button', { class: 'btn primary', type: 'button', onclick: apply }, t('library.unclear_do'))))));
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+/** What each invoice that was read in brought, to check it against the invoice: per line the filament, what the invoice says, what went on the shelf, the price paid
+ * per roll and what happened in the library. Read from `GET /api/filament-library/invoice-imports`; `state.reloadImports` draws it again after an import. */
+function importsCard(state) {
+  const body = h('div', { class: 'stack' });
+  const sum = (lines, key) => lines.reduce((total, line) => total + Number(line[key] || 0), 0);
+  const headings = [[t('library.imports_col_filament'), ''], [t('library.imports_col_invoice'), 'num'], [t('library.imports_col_shelf'), 'num'],
+    [t('library.imports_col_paid'), 'num'], [t('library.imports_col_library'), '']];
+  const outcome = { added: t('library.imports_lib_added'), updated: t('library.imports_lib_updated'), unchanged: t('library.imports_lib_unchanged'), skipped: t('library.imports_lib_skipped') };
+  const table = (lines) => h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
+    h('thead', {}, h('tr', {}, headings.map(([text, cls]) => h('th', { class: cls, scope: 'col' }, text)))),
+    h('tbody', {}, lines.map((line) => h('tr', {},
+      h('td', {}, h('div', { class: 'cell-main' }, spoolIcon(colourOf(line), 22), h('div', {}, h('span', { class: 'cell-title' }, entryName(line)),
+        h('div', { class: 'cell-sub muted' }, [line.filament_id ? `${t('library.id_short')} ${line.filament_id}` : null, line.sku || null, line.barcode ? t('library.invoice_barcode', { code: line.barcode }) : null].filter(Boolean).join(' · '))))),
+      h('td', { class: 'num' }, String(line.quantity)),
+      h('td', { class: `num${line.rolls_added === line.quantity ? '' : ' strong'}` }, String(line.rolls_added)),
+      h('td', { class: 'num' }, line.paid_price != null ? eur(line.paid_price) : '—'),
+      h('td', {}, outcome[line.library] || line.library)))),
+    h('tfoot', {}, h('tr', {}, h('th', { scope: 'row' }, t('library.imports_sum')), h('td', { class: 'num strong' }, String(sum(lines, 'quantity'))),
+      h('td', { class: 'num strong' }, String(sum(lines, 'rolls_added'))), h('td', {}), h('td', {})))));
+  const draw = (imports) => fill(body, imports.length ? imports.map((imp) => h('section', { class: 'stack' },
+    h('div', { class: 'row between' }, h('strong', {}, t('library.invoice_title', { number: imp.invoice_number || imp.order_number || '' })),
+      h('span', { class: 'badge' }, t('library.imports_rolls', { n: imp.rolls_added }))),
+    h('p', { class: 'muted' }, t('library.imports_meta', { order: imp.order_number || '?', date: imp.invoice_date ? formatDate(imp.invoice_date, { dateStyle: 'medium' }) : '?',
+      read: formatDateTime(imp.imported_at, { dateStyle: 'medium', timeStyle: 'short' }) })),
+    imp.invoice_total != null ? h('p', { class: 'muted' }, t('library.imports_totals', { total: eur(imp.invoice_total), lines: eur(imp.lines_total) })) : null,
+    table(imp.lines))) : h('p', { class: 'muted' }, t('library.imports_empty')));
+  state.reloadImports = async () => {
+    try { draw(await api('GET', '/api/filament-library/invoice-imports')); } catch (e) { fill(body, h('p', { class: 'error' }, e.message)); }
+  };
+  state.reloadImports();
+  return h('div', { class: 'glass card stack' }, foldHead('library-imports', t('library.imports_title'), { open: false }), h('p', { class: 'hint' }, t('library.imports_hint')), body);
+}
+
 /** Invoice, the rolls in stock, JSON file and GitHub sync: the ways to fill the library without typing. */
 function shareCard(state) {
   const pdf = h('input', { type: 'file', accept: '.pdf,application/pdf', hidden: true, 'aria-label': t('library.invoice'), onchange: async () => {
@@ -216,9 +399,9 @@ function shareCard(state) {
   const fromRolls = async () => {
     try {
       const counts = await api('POST', '/api/filament-library/from-rolls?dry_run=1');
-      const unclear = counts.unclear ? ` ${t('library.from_rolls_unclear', counts)}` : '';
-      if (!counts.added && !counts.updated) { toast(t('library.from_rolls_nothing') + unclear); return; }
-      if (!(await confirmDialog(t('library.from_rolls_confirm', counts) + unclear, t('library.from_rolls_do')))) return;
+      if (counts.unclear_rolls.length) { unclearDialog(counts, state.reload); return; }        // some rolls need the owner to say which entry they are
+      if (!counts.added && !counts.updated) { toast(t('library.from_rolls_nothing')); return; }
+      if (!(await confirmDialog(t('library.from_rolls_confirm', counts), t('library.from_rolls_do')))) return;
       const done = await api('POST', '/api/filament-library/from-rolls');
       toast(t('library.from_rolls_done', done));
       state.reload();
@@ -257,12 +440,13 @@ function shareCard(state) {
 }
 
 /** The cards of Settings -> Filaments. */
-export function filamentLibraryCards() {
-  const state = { items: [], draw: () => {}, reload: null };
+export function filamentLibraryCards({ admin = false } = {}) {
+  const state = { items: [], draw: () => {}, reload: null, admin };
   state.reload = async () => {
     try { state.items = await api('GET', '/api/filament-library'); state.draw(); } catch (e) { toast(e.message, 'error'); }
+    if (state.reloadImports) state.reloadImports();                              // an import changes the library and brings rolls: its record too
   };
-  const cards = [shareCard(state), spoolmanDbCard(), listCard(state)];
+  const cards = [shareCard(state), importsCard(state), spoolmanDbCard(), listCard(state)];
   state.reload();
   return cards;
 }

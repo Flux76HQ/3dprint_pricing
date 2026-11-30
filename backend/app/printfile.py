@@ -33,6 +33,7 @@ MAX_PAINT_DIGITS = 20_000            # of one triangle's painted-on colours
 PAINT_ATTRIBUTES = ("paint_color", "mmu_segmentation")      # Bambu Studio / OrcaSlicer, PrusaSlicer
 MAX_PICTURE_BYTES = 16 * 1024 * 1024  # the slicer's picture of a plate
 MAX_PLATES = 64                       # build plates of one project that are listed
+SLICER_PROFILE = re.compile(r"[A-Za-z0-9_.-]{1,20}")   # a filament profile's code as the slicer writes it into a sliced file
 MESH_MAGIC = b"PPM1"
 NO_COLOUR = b"\x00\x00\x00\x00"
 
@@ -597,6 +598,8 @@ def _plates_from_slice_info(zf):
             if grams:
                 filaments.append({"type": f.get("type") or "", "color": colour_code(f.get("color")) or (f.get("color") or "").lower(),
                                   "grams": round(grams, 1), "meters": round(_number(f.get("used_m")) or 0, 2)})
+                if SLICER_PROFILE.fullmatch(f.get("tray_info_idx") or ""):           # the slicer's own code for the filament ("GFA00"); the file has no colour name
+                    filaments[-1]["slicer_id"] = f.get("tray_info_idx")
         seconds = _number(meta.get("prediction"))
         grams_total = round(sum(f["grams"] for f in filaments), 1) or _number(meta.get("weight"))
         if not filaments and grams_total:

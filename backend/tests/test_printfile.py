@@ -1,3 +1,6 @@
+import io
+import zipfile
+
 import pytest
 
 from app import printfile
@@ -34,9 +37,21 @@ def test_sliced_3mf_gives_the_slicers_exact_numbers(tmp_path):
     assert out["format"] == "3mf-sliced" and out["exact"] is True
     first, second = out["plates"]
     assert first["grams"] == 35.3 and first["hours"] == pytest.approx(3.06, abs=0.01)
-    assert first["filaments"] == [{"type": "ABS", "color": "#000000", "grams": 35.3, "meters": 11.35}]
+    assert first["filaments"] == [{"type": "ABS", "color": "#000000", "grams": 35.3, "meters": 11.35, "slicer_id": "GFB00"}]
     assert second["grams"] == 9.1 and len(second["filaments"]) == 2   # two materials on one plate
+    assert [f.get("slicer_id") for f in second["filaments"]] == [None, None]       # a file without the slicer's code for a filament has none
     assert out["volume_cm3"] == 1.0
+
+
+def test_the_slicers_profile_code_is_kept_only_when_it_is_a_code():
+    """`tray_info_idx` is what Bambu Studio writes for the filament profile; it is untrusted text, so anything that is not a short code is left out."""
+    def filament(code):
+        info = pf.SLICE_INFO.replace('tray_info_idx="GFB00"', f'tray_info_idx="{code}"')
+        with zipfile.ZipFile(io.BytesIO(pf.zip_bytes({"Metadata/slice_info.config": info}))) as zf:
+            return printfile._plates_from_slice_info(zf)[0]["filaments"][0]
+    assert filament("GFA00")["slicer_id"] == "GFA00"
+    for bad in ("", "x" * 21, "GF A00", "&lt;b&gt;", "a&amp;b"):
+        assert "slicer_id" not in filament(bad)
 
 
 def test_unsliced_3mf_only_measures_geometry(tmp_path):

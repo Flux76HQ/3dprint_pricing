@@ -14,7 +14,7 @@ from pathlib import Path
 
 from flask import Blueprint, Response, jsonify, request, send_file
 
-from . import printfile
+from . import filament_ids, printfile
 from .http import ApiError, config, login_required, pool
 
 bp = Blueprint("files", __name__, url_prefix="/api/print-files")
@@ -33,10 +33,22 @@ def _dir() -> Path:
     return path
 
 
-def serialise(row) -> dict:
+def _identified(analysis: dict, conn) -> dict:
+    """What each filament of a sliced file is, as the installation knows it (`identity`: the English colour name and the supplier's Filament-ID, from the shelf, the
+    library or SpoolmanDB by colour code and material, `filament_ids.identify`). It is worked out on every read and never stored: the library and the shelf change,
+    and the file only says a material and a colour code. A filament that cannot be told apart from another gets none."""
+    flat = [f for plate in analysis.get("plates") or [] for f in plate.get("filaments") or []]
+    if not flat:
+        return analysis
+    found = iter(filament_ids.identify(conn, flat))
+    return {**analysis, "plates": [{**plate, "filaments": [{**f, "identity": identity} if (identity := next(found)) else f for f in plate.get("filaments") or []]}
+                                   for plate in analysis["plates"]]}
+
+
+def serialise(row, conn) -> dict:
     return {"id": str(row["id"]), "filename": row["filename"], "kind": row["kind"],
             "size_bytes": row["size_bytes"], "created_at": row["created_at"].isoformat(),
-            "analysis": row["analysis"]}
+            "analysis": _identified(row["analysis"], conn)}
 
 
 def _purge_orphans(conn) -> None:
@@ -89,7 +101,8 @@ def upload():
             "VALUES (%s, %s, %s, %s, %s, %s) RETURNING *",
             (filename, ext[1:], size, digest.hexdigest(), stored, json.dumps(analysis))).fetchone()
         _purge_orphans(conn)
-    return jsonify(serialise(row)), 201
+        body = serialise(row, conn)
+    return jsonify(body), 201
 
 
 def _get(file_id):
@@ -117,7 +130,9 @@ def _with_sizes(row):
 
 @bp.get("/<uuid:file_id>")
 def metadata(file_id):
-    return jsonify(serialise(_with_sizes(_get(file_id))))
+    row = _with_sizes(_get(file_id))
+    with pool().read() as conn:
+        return jsonify(serialise(row, conn))
 
 
 @bp.get("/<uuid:file_id>/download")

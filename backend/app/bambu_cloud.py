@@ -72,7 +72,7 @@ TRAY = re.compile(r"^[A-Z0-9]{2,4}-[A-Z0-9]{1,4}$")      # a Bambu article code 
 ACCOUNT = re.compile(r"^[^\s\x00-\x1f\x7f]{3,254}$")
 CODE = re.compile(r"^[0-9]{4,10}$")
 OWNED = ("brand", "product_type", "material", "colour_hex", "roll_weight_g", "remaining_g", "archived")      # the cloud's to change; see the docstring
-EXTRA = ("colour", "price", "barcode", "diameter_mm", "print_temp_c", "bed_temp_c", "spoolmandb_id")       # filled in once, the app's own afterwards
+EXTRA = ("colour", "price", "barcode", "diameter_mm", "print_temp_c", "bed_temp_c", "spoolmandb_id", "bambulab_id")       # filled in once, the app's own afterwards
 TOP_WEIGHT = Decimal("99999999.9")
 
 
@@ -494,15 +494,15 @@ def _extra(entries: list, spool: dict, owned: dict) -> dict:
     if entry:
         return {"colour": entry["colour"][:40] or owned["colour_hex"].upper(), "price": entry["price"] if entry["price"] is not None else Decimal("0.00"),
                 "barcode": entry["barcode"], "diameter_mm": entry["diameter_mm"], "print_temp_c": entry["print_temp_c"], "bed_temp_c": entry["bed_temp_c"],
-                "spoolmandb_id": entry["spoolmandb_id"]}
+                "spoolmandb_id": entry["spoolmandb_id"], "bambulab_id": filament_library.shop_id(owned["brand"], entry["filament_id"])}
     row = _from_spoolmandb(owned)
     if row:
         line = owned["product_type"]
         name = row["name"][len(line):].strip() if line and row["name"].lower().startswith(line.lower() + " ") else row["name"]
         return {"colour": name[:40], "price": Decimal("0.00"), "barcode": "", "diameter_mm": _dec(row["diameter"], "0.01") or Decimal("1.75"),
-                "print_temp_c": row["extruder_temp"], "bed_temp_c": row["bed_temp"], "spoolmandb_id": row["id"]}
+                "print_temp_c": row["extruder_temp"], "bed_temp_c": row["bed_temp"], "spoolmandb_id": row["id"], "bambulab_id": ""}
     return {"colour": owned["colour_hex"].upper(), "price": Decimal("0.00"), "barcode": "", "diameter_mm": Decimal("1.75"), "print_temp_c": None,
-            "bed_temp_c": None, "spoolmandb_id": ""}
+            "bed_temp_c": None, "spoolmandb_id": "", "bambulab_id": ""}
 
 
 # --- one roll, one row ----------------------------------------------------------------------------------------------------------
