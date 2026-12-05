@@ -19,7 +19,7 @@ from .i18n import L
 
 bp = Blueprint("orders", __name__, url_prefix="/api/orders")
 
-STATUSES = ("nieuw", "in_behandeling", "verwerkt", "verstuurd", "afgehandeld", "geannuleerd")
+STATUSES = ("nieuw", "wacht_op_betaling", "in_behandeling", "verwerkt", "verstuurd", "afgehandeld", "geannuleerd")
 MAX_LINES = 200
 CENT = Decimal("0.01")
 

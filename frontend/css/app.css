@@ -861,6 +861,7 @@ select.status { --st: var(--st-new); font-weight: 650; padding-left: 32px; borde
   background-color: color-mix(in srgb, var(--st) 11%, var(--surface-field)); }
 select.status[data-status="in_behandeling"] { --st: var(--st-work); }
 select.status[data-status="verwerkt"] { --st: var(--st-busy); }
+select.status[data-status="wacht_op_betaling"] { --st: var(--st-busy); }
 select.status[data-status="verstuurd"] { --st: var(--st-sent); }
 select.status[data-status="afgehandeld"] { --st: var(--st-done); }
 select.status[data-status="geannuleerd"] { --st: var(--danger); }

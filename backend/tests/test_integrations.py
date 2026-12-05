@@ -224,6 +224,10 @@ def test_lists_are_paged_oldest_change_first_and_can_start_from_a_moment(owner, 
     assert [o["id"] for o in reader.get("/api/v1/orders?invoiced=true", headers=bearer(key)).get_json()["data"]] == [made[1]["id"]]
     assert len(reader.get("/api/v1/orders?invoiced=false", headers=bearer(key)).get_json()["data"]) == 2
     assert len(reader.get("/api/v1/orders?status=nieuw", headers=bearer(key)).get_json()["data"]) == 3
+    assert owner.patch(f"/api/orders/{made[0]['id']}/status", json={"status": "wacht_op_betaling"}, headers=H).status_code == 200
+    waiting = reader.get("/api/v1/orders?status=wacht_op_betaling", headers=bearer(key))
+    assert waiting.status_code == 200
+    assert [(o["id"], o["status"]) for o in waiting.get_json()["data"]] == [(made[0]["id"], "wacht_op_betaling")]
     for bad, code in (("limit=0", "v1.err_limit"), ("limit=500", "v1.err_limit"), ("limit=x", "v1.err_limit"), ("cursor=nope", "v1.err_cursor"),
                       ("updated_since=gisteren", "v1.err_moment"), ("invoiced=ja", "v1.err_invoiced"), ("status=weg", "err.order_status")):
         res = reader.get(f"/api/v1/orders?{bad}", headers=bearer(key))

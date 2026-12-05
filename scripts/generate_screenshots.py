@@ -225,7 +225,7 @@ def seed(api):
 
     # Margin per line and rounding per order: a regular customer gets a lower margin, a café a price ending in ,95.
     orders = [
-        ("Studio Bloem", "nieuw", -1, 6, "Plantenbakken voor de winkel", "x.95", [line("Bloempot Gyroïde (medium)", 12, margin="110"), line("Vaas Silk Goud", 4), packaging("m", 2), packaging("f", 3), packaging("w")]),
+        ("Studio Bloem", "wacht_op_betaling", -1, 6, "Plantenbakken voor de winkel", "x.95", [line("Bloempot Gyroïde (medium)", 12, margin="110"), line("Vaas Silk Goud", 4), packaging("m", 2), packaging("f", 3), packaging("w")]),
         ("Fam. Janssen", "verwerkt", -3, 3, "Telefoonstandaards", "0.50", [line("Telefoonstandaard Hexa", 3), packaging("s"), packaging("w")]),
         ("Café 't Hoekje", "verstuurd", -6, -1, "Menukaarthouders", "x.95", [line("Kabelhouder bureau (set van 4)", 6, "Menukaarthouder (set van 4)")]),
         ("De Vries Installatie", "afgehandeld", -14, -8, "Behuizingen Raspberry Pi 5", "1.00", [line("Raspberry Pi 5 behuizing", 20, margin="90")]),
