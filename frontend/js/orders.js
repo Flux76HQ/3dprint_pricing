@@ -9,8 +9,8 @@ import { setDirty } from './updates.js';
 import { ROUNDINGS, backLink, confirmDialog, dropZone, enhanceDialog, eur, field, fill, fmt, h, headAction, icon, numberInput, parseNum, saveBlob, spoolName, toast } from './ui.js';
 
 // The stages of an order, in order. The words come from the language files.
-export const STATUSES = ['nieuw', 'in_behandeling', 'verwerkt', 'verstuurd', 'afgehandeld', 'geannuleerd'];
-const STATUS_KEYS = { nieuw: 'orders.status_nieuw', in_behandeling: 'orders.status_in_behandeling', verwerkt: 'orders.status_verwerkt', verstuurd: 'orders.status_verstuurd', afgehandeld: 'orders.status_afgehandeld', geannuleerd: 'orders.status_geannuleerd' };
+export const STATUSES = ['nieuw', 'wacht_op_betaling', 'in_behandeling', 'verwerkt', 'verstuurd', 'afgehandeld', 'geannuleerd'];
+const STATUS_KEYS = { nieuw: 'orders.status_nieuw', wacht_op_betaling: 'orders.status_wacht_op_betaling', in_behandeling: 'orders.status_in_behandeling', verwerkt: 'orders.status_verwerkt', verstuurd: 'orders.status_verstuurd', afgehandeld: 'orders.status_afgehandeld', geannuleerd: 'orders.status_geannuleerd' };
 const statusLabel = (s) => t(STATUS_KEYS[s]);
 // A date without a time is a day on the calendar, not a moment in UTC: noon keeps it on that day in every time zone.
 const dateFmt = (v) => (v ? formatDate(`${v}T12:00:00`, { day: 'numeric', month: 'short', year: 'numeric' }) : '—');

@@ -31,10 +31,11 @@ def test_only_sent_or_done_orders_count_unless_asked(owner):
     sale(owner, status="verstuurd")
     sale(owner, status="afgehandeld")
     sale(owner, status="nieuw")
+    sale(owner, status="wacht_op_betaling")
     sale(owner, status="in_behandeling")
     sale(owner, status="verwerkt")
     assert report(owner)["totals"]["orders"] == 2
-    assert report(owner, include_open="true")["totals"]["orders"] == 5
+    assert report(owner, include_open="true")["totals"]["orders"] == 6
 
 
 def test_a_cancelled_order_never_counts_not_even_when_open_ones_are_asked_for(owner):

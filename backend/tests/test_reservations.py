@@ -63,6 +63,18 @@ def test_an_order_in_progress_reserves_too_and_lets_go_when_it_is_sent(owner):
     assert Decimal(kind(owner, r["id"])["reserved_g"]) == 0
 
 
+def test_waiting_for_payment_keeps_reservations_and_shortage_warnings(owner):
+    r = roll(owner, remaining_g=300)
+    p = model(owner, r["id"], grams=100)
+    order = new_order(owner, [model_line(p, 4)], status="wacht_op_betaling")
+    group = kind(owner, r["id"])
+    assert Decimal(group["reserved_g"]) == 400 and Decimal(group["remaining_g"]) == 300
+    assert check(owner, [model_line(p, 4)], status="wacht_op_betaling", order_id=order["id"])["reserving"] is True
+    assert listed(owner, status="wacht_op_betaling")[order["id"]]["filament_short"][0]["short_g"] == "100.0"
+    assert owner.patch(f"/api/orders/{order['id']}/status", json={"status": "verstuurd"}, headers=H).status_code == 200
+    assert Decimal(kind(owner, r["id"])["reserved_g"]) == 0
+
+
 def test_a_cancelled_order_reserves_nothing_and_lets_go_when_it_is_cancelled(owner):
     r = roll(owner)
     p = model(owner, r["id"], grams=100)
