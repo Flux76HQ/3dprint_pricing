@@ -1357,18 +1357,26 @@ def test_a_discount_survives_duplicating_and_a_backup(owner):
     assert owner.get(f"/api/orders/{order['id']}").get_json()["lines"][0]["unit_price"] == order["lines"][0]["unit_price"]
 
 
-# --- the packaging of a model counts in its margin, not on an order -----------------------------------------------------------------------
+# --- the packaging of a model is added to its plain selling price, and an order starts from the plain price -------------------------------------
 
-def test_a_models_packaging_counts_in_its_price_but_an_order_starts_from_the_price_without_it(owner):
+def test_a_models_packaging_is_added_after_the_margin_and_an_order_starts_from_the_plain_price(owner):
     plain = priced_model(owner, name="Zonder doos")
     payload = sheet_payload()
     payload.update(name="Met doos", margin_pct="40", vat_pct="21", price_rounding="x.95")
     payload["data"]["parts"] = [{"label": "Doos", "quantity": 1, "unit": "stuks", "unit_price": "2.00", "group": "verpakking"}]
     boxed = make(owner, "/api/projects", payload)
-    assert Decimal(boxed["totals"]["cost_price"]) == Decimal(plain["totals"]["cost_price"]) + 2             # the box is in the cost, so in the margin and the price shown
-    assert Decimal(boxed["totals"]["sell_price_incl_vat"]) > Decimal(plain["totals"]["sell_price_incl_vat"])
-    assert basis(owner, boxed)["base_price"] == plain["totals"]["sell_price_incl_vat"]                      # on an order the model is what it sells for without the box
-    assert basis(owner, boxed)["base_price"] == basis(owner, plain)["base_price"]
+    assert boxed["totals"]["cost_price"] == plain["totals"]["cost_price"]                                    # the box is no part of the cost, so no margin goes over it
+    assert boxed["totals"]["sell_price_incl_vat"] == plain["totals"]["sell_price_incl_vat"]                  # the plain price for the internet
+    assert Decimal(boxed["totals"]["sell_price_incl_vat_with_packaging"]) == Decimal(plain["totals"]["sell_price_incl_vat"]) + Decimal("2.42")   # + 2.00 and its VAT
+    assert basis(owner, boxed)["base_price"] == basis(owner, plain)["base_price"] == plain["totals"]["sell_price_incl_vat"]       # an order starts from the plain price
+
+
+def test_a_calculation_saved_before_the_packaging_left_the_cost_price_is_still_priced_without_it(owner):
+    from app.orders import _price_without_packaging
+    old = {"margin_pct": "40", "vat_pct": "21", "price_rounding": "none",
+           "totals": {"cost_price": "7.74", "subtotals": {"packaging": "2.00"}, "sell_price_incl_vat": "99.99"}}              # no `packaging_cost`: from before
+    assert _price_without_packaging(old) == Decimal("9.73")                                                  # (7.74 - 2.00) = 5.74, + 40% = 8.04, + 21% VAT
+    assert _price_without_packaging({**old, "totals": {**old["totals"], "packaging_cost": "2.00", "sell_price_incl_vat": "9.73"}}) == Decimal("9.73")
 
 
 def test_the_packaging_is_shared_over_the_lines_of_its_vat_rate_and_the_lines_add_up_to_the_total(owner):
