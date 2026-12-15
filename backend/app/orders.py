@@ -22,6 +22,7 @@ bp = Blueprint("orders", __name__, url_prefix="/api/orders")
 STATUSES = ("nieuw", "wacht_op_betaling", "in_behandeling", "verwerkt", "verstuurd", "afgehandeld", "geannuleerd")
 MAX_LINES = 200
 CENT = Decimal("0.01")
+MIN_MARGIN = Decimal(-100)          # a line's margin may be negative: a discount (-100 % is free), e.g. for a customer who still gets a model's old price
 
 
 @bp.before_request
@@ -125,7 +126,7 @@ def _line(raw, n: int, rounding: str = "none") -> dict:
     has_base = raw.get("base_price") not in (None, "")
     if raw.get("cost_price") not in (None, ""):
         cost_price = _money(number("f.cost_price")(raw["cost_price"]))
-        margin_pct = _money(number("f.margin", maximum=1000)(raw.get("margin_pct") or 0))
+        margin_pct = _money(number("f.margin", minimum=MIN_MARGIN, maximum=1000)(raw.get("margin_pct") or 0))
         if has_base:
             base_price, line_rounding = _money(number("f.base_price")(raw["base_price"])), _rounding(raw.get("price_rounding"))
             unit_price = _price_on_base(base_price, margin_pct, line_rounding)
@@ -313,12 +314,25 @@ def totals():
     return jsonify({**compute_totals(lines), "priced_lines": [{"unit_price": str(l["unit_price"]), "margin_pct_effective": l["margin_pct_effective"]} for l in lines]})
 
 
+def _price_without_packaging(project) -> Decimal:
+    """The selling price (incl. VAT) of a calculation without its packaging. A model can have packaging of its own (its cost counts in the model's
+    margin and price), but an order has packaging lines of its own, so a model starts on an order without it: the price is worked out again from the
+    cost price less the packaging, with the margin, VAT and rounding the calculation has. A calculation without packaging gives its stored price."""
+    totals = project["totals"]
+    packaging = Decimal(totals.get("subtotals", {}).get("packaging", "0"))
+    if packaging <= 0:
+        return Decimal(totals["sell_price_incl_vat"])
+    price = calc.price_from_cost(Decimal(totals["cost_price"]) - packaging, Decimal(project["margin_pct"]), Decimal(project["vat_pct"]), project["price_rounding"])
+    return price["sell_price_incl_vat"]
+
+
 @bp.post("/model-basis")
 def model_basis():
     """The price a model's line in an order starts from: the selling price of the calculation (including VAT and the rounding the calculation
     has, as stored with it) minus what the accessories that become lines of their own cost on the order, so that the lines of a product add up to
     the price of the model. The browser sends the accessory lines as it will save them (`accessories`: lines like any other) and gets the
-    price back; it adds nothing up itself. `model_margin_pct` is the margin the calculation has, for a line from before this price was kept."""
+    price back; it adds nothing up itself. `model_margin_pct` is the margin the calculation has, for a line from before this price was kept. The packaging of the calculation is left out of that
+    price (`_price_without_packaging`): the order has its own."""
     body = json_body()
     raw = body.get("accessories", [])
     if not isinstance(raw, list) or len(raw) > MAX_LINES:
@@ -328,12 +342,12 @@ def model_basis():
     except ValueError:
         raise ApiError(400, "err.calc_not_found") from None
     with pool().read() as conn:
-        project = conn.execute("SELECT margin_pct, price_rounding, totals FROM projects WHERE id = %s", (project_id,)).fetchone()
+        project = conn.execute("SELECT margin_pct, vat_pct, price_rounding, totals FROM projects WHERE id = %s", (project_id,)).fetchone()
     if project is None:
         raise ApiError(404, "err.calc_not_found")
     accessories = [_line(line, n) for n, line in enumerate(raw, 1)]                 # priced as the order will price them: at cost, without a margin
     taken = sum((line["unit_price"] * line["quantity"] for line in accessories), Decimal(0))
-    base = max(Decimal(project["totals"]["sell_price_incl_vat"]) - taken, Decimal(0))
+    base = max(_price_without_packaging(project) - taken, Decimal(0))
     return jsonify({"base_price": str(_money(base)), "price_rounding": project["price_rounding"], "model_margin_pct": str(project["margin_pct"])})
 
 

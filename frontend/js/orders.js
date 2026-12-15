@@ -342,6 +342,14 @@ function buildEditor(order, navigate, ctx) {
         modelPrice);
     }));
     renderTotals();
+    updatePackNote();
+  }
+
+  // A model's price on an order is the price without the packaging the model may have in its calculation: the order has its own packaging lines
+  // (a bigger box when someone orders more). So while a model is on the order and no packaging line is, the order says what to do.
+  const packNote = h('p', { class: 'hint' }, t('orders.pack_note'));
+  function updatePackNote() {
+    packNote.hidden = !(state.lines.some((l) => l.base_price != null) && !state.lines.some((l) => l.packaging));
   }
 
   // The lines a calculation adds to an order: the model itself, and the accessories of the calculation (cables, chargers) as lines of their
@@ -350,9 +358,10 @@ function buildEditor(order, navigate, ctx) {
   const UNIT_SHORT = { stuks: t('unit.pieces'), m: 'm', g: 'g' };
   function modelLines(p) {
     const extras = (p.totals.parts || []).filter((x) => x.group === 'oplader' && Number(x.cost) > 0);
-    const modelCost = Math.round((Number(p.totals.cost_price) - Number(p.totals.subtotals.charger || 0)) * 100) / 100;
+    // the packaging of the model counts in its margin only: an order has its own packaging lines, so the model's line does not carry it
+    const modelCost = Math.round((Number(p.totals.cost_price) - Number(p.totals.subtotals.charger || 0) - Number(p.totals.subtotals.packaging || 0)) * 100) / 100;
     const model = { project_id: p.id, project_number: p.number, description: p.name, quantity: '1', unit_price: '', optional: false,
-      cost_price: String(extras.length ? modelCost : p.totals.cost_price), margin_pct: '0', vat_pct: str(Number(p.vat_pct)) };      // 0: the extra margin on top of the model's price
+      cost_price: String(modelCost), margin_pct: '0', vat_pct: str(Number(p.vat_pct)) };      // 0: the extra margin on top of the model's price
     return [model, ...extras.map((x) => {
       const qty = Number(x.quantity), price = Number(x.unit_price);
       const whole = x.unit === 'stuks' && Number.isInteger(qty) && qty >= 1 && qty <= 100000 && Math.round(price * 100) / 100 === price;
@@ -765,6 +774,7 @@ function buildEditor(order, navigate, ctx) {
           state.price_rounding !== 'none' ? field(t('orders.rounding'), h('select', { onchange: (e) => { state.price_rounding = e.target.value; touch(); } },
             ROUNDINGS.map(([v, k]) => h('option', { value: v, selected: state.price_rounding === v }, t(k)))), `${t('orders.rounding_hint')} ${t('orders.rounding_old')}`) : null,
           linesBox,
+          packNote,
           h('datalist', { id: 'order-vat-presets' }, ['0', '9', '21'].map((v) => h('option', { value: v }))),
           h('div', { class: 'row' },
             h('button', { class: 'btn primary small', type: 'button', id: 'add-model', onclick: pickModel }, icon('plus'), h('span', {}, t('orders.add_model'))),

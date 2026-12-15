@@ -75,8 +75,9 @@ def _before_in_progress(tmp_path):
     """A folder with every migration before the one that adds the status "in_behandeling" (0022), which rebuilds `orders`, and what came after it."""
     work = tmp_path / "migrations-before"
     shutil.copytree(MIGRATIONS_DIR, work, ignore=shutil.ignore_patterns("__pycache__"))
-    for later in work.glob("00[2-9][2-9]_*.sql"):
-        later.unlink()
+    for later in work.glob("[0-9][0-9][0-9][0-9]_*.sql"):
+        if int(later.name[:4]) >= 22:
+            later.unlink()
     return work
 
 
@@ -107,7 +108,8 @@ def test_the_orders_table_is_rebuilt_without_losing_an_order_a_line_or_an_invoic
     raw.close()
 
     assert run_migrations(fresh_db) == ["0022_order_status_in_progress.sql", "0023_order_line_model_price.sql", "0024_invoice_imports.sql", "0025_customer_origin.sql",
-                                        "0026_order_status_cancelled.sql", "0027_order_carrier_labels.sql", "0028_bambulab_id.sql", "0029_order_status_awaiting_payment.sql"]
+                                        "0026_order_status_cancelled.sql", "0027_order_carrier_labels.sql", "0028_bambulab_id.sql", "0029_order_status_awaiting_payment.sql",
+                                        "0030_order_line_negative_margin.sql"]
 
     raw = _raw(fresh_db)
     for table, rows in want.items():
@@ -211,4 +213,30 @@ def test_a_status_is_added_without_losing_an_order_a_line_or_an_invoice(fresh_db
     with pytest.raises(sqlite3.IntegrityError):
         raw.execute("UPDATE orders SET status = 'onbekend' WHERE id = '22222222-2222-4222-8222-222222222222'")
     assert raw.execute("SELECT count(*) FROM order_lines").fetchone() == (4,) and raw.execute("SELECT count(*) FROM invoice_pdfs").fetchone() == (1,)
+    raw.close()
+
+
+def test_an_order_line_can_have_a_negative_margin_after_its_table_is_rebuilt_without_losing_a_line(fresh_db, tmp_path):
+    work = tmp_path / "migrations-before-discount"
+    shutil.copytree(MIGRATIONS_DIR, work, ignore=shutil.ignore_patterns("__pycache__"))
+    (work / "0030_order_line_negative_margin.sql").unlink()
+    run_migrations(fresh_db, work)
+    _orders_with_everything(fresh_db)
+    raw = _raw(fresh_db)
+    with pytest.raises(sqlite3.IntegrityError):                                                        # not possible yet: the migration is what allows it
+        raw.execute("UPDATE order_lines SET margin_pct = -10 WHERE position = 0")
+    raw.rollback()
+    want = raw.execute("SELECT * FROM order_lines ORDER BY 2, 3").fetchall()
+    raw.close()
+
+    assert run_migrations(fresh_db) == ["0030_order_line_negative_margin.sql"]
+
+    raw = _raw(fresh_db)
+    assert raw.execute("SELECT * FROM order_lines ORDER BY 2, 3").fetchall() == want and len(want) == 4        # every column of every row, as it was
+    assert raw.execute("UPDATE order_lines SET margin_pct = -100 WHERE position = 0").rowcount == 2
+    with pytest.raises(sqlite3.IntegrityError):                                                        # a discount of more than the whole price is none
+        raw.execute("UPDATE order_lines SET margin_pct = -100.01 WHERE position = 1")
+    assert {r[1] for r in raw.execute("PRAGMA index_list(order_lines)")} >= {"order_lines_order_idx", "order_lines_project_idx"}
+    assert raw.execute("PRAGMA foreign_key_check").fetchall() == [] and raw.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    assert raw.execute("SELECT count(*) FROM invoice_pdfs").fetchone() == (1,)
     raw.close()

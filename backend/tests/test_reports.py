@@ -99,3 +99,27 @@ def test_bad_period_and_a_session_are_required(owner, app):
     assert owner.get("/api/reports/sales?offset=x").status_code == 400
     assert owner.get("/api/reports/sales?offset=99999").status_code == 400
     assert app.test_client().get("/api/reports/sales").status_code == 401
+
+
+def test_a_discount_on_a_model_line_lowers_the_revenue_and_the_margin_by_what_the_customer_really_pays(owner):
+    """The revenue is what the order says, not what the model sells for: a customer who still gets the old price (a negative margin on the line)."""
+    from tests.test_orders import basis, model_line, priced_model
+    project = priced_model(owner)
+    base = basis(owner, project)["base_price"]
+    full = new_order(owner, [model_line(project, base, quantity=2)], status="verstuurd", order_date=date.today().isoformat())
+    discounted = new_order(owner, [model_line(project, base, extra="-20", rounding="none", quantity=2)], status="verstuurd", order_date=date.today().isoformat())
+    rows = {o["id"]: o for o in report(owner)["orders"]}
+    for order in (full, discounted):
+        assert rows[order["id"]]["revenue"] == order["totals"]["total_excl"]                                # what the customer pays, excl. VAT
+        assert rows[order["id"]]["cost"] == "5.48"                                                          # the cost is the cost: 2 x 2.74
+    assert Decimal(rows[discounted["id"]]["revenue"]) < Decimal(rows[full["id"]]["revenue"])
+    assert Decimal(rows[discounted["id"]]["margin"]) == Decimal(rows[discounted["id"]]["revenue"]) - Decimal("5.48")
+
+
+def test_a_discount_below_the_cost_is_a_negative_margin(owner):
+    sale(owner, quantity=1, cost="10.00", margin="-100", vat="21")                                          # free: the cost is lost
+    totals = report(owner)["totals"]
+    assert (totals["revenue"], totals["cost"], totals["margin"], totals["margin_pct"]) == ("0.00", "10.00", "-10.00", None)
+    sale(owner, quantity=1, cost="10.00", margin="-50", vat="0")
+    totals = report(owner)["totals"]
+    assert (totals["revenue"], totals["cost"], totals["margin"], totals["margin_pct"]) == ("5.00", "20.00", "-15.00", "-300.0")

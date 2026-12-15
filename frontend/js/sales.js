@@ -19,19 +19,20 @@ function windowLabel(data) {
 const stat = (label, value, cls = '') => h('div', { class: cls }, h('dt', {}, label), h('dd', {}, value));
 const pct = (v) => (v == null ? '—' : `${fmt(v, 1)}%`);
 
-/** One bar per day (week, month) or month (year): the cost at the bottom, the margin on top, so the height is the revenue. */
+/** One bar per day (week, month) or month (year): the cost at the bottom, the margin on top, so the height is the revenue. A bar whose cost is
+ *  above its revenue (discounts) is as high as its cost, all of it cost, and drawn as a loss. */
 function chart(data) {
-  const top = Math.max(...data.buckets.map((b) => Number(b.revenue)), 0);
+  const high = (b) => Math.max(Number(b.revenue), Number(b.cost));
+  const top = Math.max(...data.buckets.map(high), 0);
   const label = (b) => (data.period === 'year' ? day(b.date, { month: 'short' }) : data.period === 'week' ? day(b.date, { weekday: 'short' }) : String(Number(b.date.slice(8))));
   const bars = data.buckets.map((b) => {
     const cost = h('span', { class: 'bar-cost' });
     const margin = h('span', { class: 'bar-margin' });
     const stack = h('span', { class: 'bar-stack' }, margin, cost);
-    const share = top > 0 ? Number(b.revenue) / top * 100 : 0;
-    stack.style.height = `${share}%`;
-    const revenue = Number(b.revenue);
-    if (revenue > 0) { cost.style.height = `${Math.min(Number(b.cost) / revenue, 1) * 100}%`; margin.style.height = `${Math.max(1 - Number(b.cost) / revenue, 0) * 100}%`; }
-    return h('li', { class: 'bar', title: `${data.period === 'year' ? day(b.date, { month: 'long' }) : day(b.date, { day: 'numeric', month: 'short' })}: ${t('sales.revenue')} ${eur(b.revenue)} · ${t('sales.cost')} ${eur(b.cost)} · ${t('sales.margin')} ${eur(b.margin)}` },
+    const revenue = Number(b.revenue), spent = Number(b.cost), size = high(b);
+    stack.style.height = `${top > 0 ? size / top * 100 : 0}%`;
+    if (size > 0) { cost.style.height = `${spent / size * 100}%`; margin.style.height = `${Math.max(revenue - spent, 0) / size * 100}%`; }
+    return h('li', { class: `bar${Number(b.margin) < 0 ? ' loss' : ''}`, title: `${data.period === 'year' ? day(b.date, { month: 'long' }) : day(b.date, { day: 'numeric', month: 'short' })}: ${t('sales.revenue')} ${eur(b.revenue)} · ${t('sales.cost')} ${eur(b.cost)} · ${t('sales.margin')} ${eur(b.margin)}` },
       h('span', { class: 'bar-area' }, stack), h('span', { class: 'bar-label muted' }, label(b)));
   });
   return h('div', { class: 'glass card stack' },

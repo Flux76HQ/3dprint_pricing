@@ -1096,6 +1096,7 @@ a.btn[aria-disabled="true"] { opacity: .45; pointer-events: none; }
 .swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .swatch.margin, .bar-margin { background: var(--accent); }
 .swatch.cost, .bar-cost { background: color-mix(in srgb, var(--text-muted) 45%, transparent); }
+.bar.loss .bar-cost { background: color-mix(in srgb, var(--danger) 55%, transparent); }          /* discounts took the margin: the cost is above the revenue */
 .bars { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; align-items: end; }
 .bars-month { gap: 2px; }
 .bar { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
