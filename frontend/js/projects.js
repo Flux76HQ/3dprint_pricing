@@ -469,8 +469,9 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
       filamentSection(),
       partsSection('onderdeel', t('calc.other_parts'), parts.length ? t('calc.other_parts_hint') : t('calc.parts_tip')),
       partsSection('oplader', t('calc.charger_title'), accessories.length ? t('calc.charger_hint') : t('calc.accessories_tip')),
-      // Packaging is added on the order now; a calculation saved with packaging keeps it (and its cost) until the lines are removed.
-      state.parts.some((r) => r.group === 'verpakking') ? partsSection('verpakking', t('calc.packaging_title'), t('calc.packaging_hint'), false) : null,
+      // The usual packaging of the model: its cost counts in the margin and the price shown here, but an order starts from the price without it
+      // (the order has its own packaging lines, which can be a bigger box when someone orders more).
+      partsSection('verpakking', t('calc.packaging_title'), t('calc.packaging_hint')),
       printSection());
     renderTotals();
   }
