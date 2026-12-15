@@ -1322,6 +1322,7 @@
  "orders.total_excl": "Total excl. VAT",
  "orders.total_incl": "Total incl. VAT",
  "orders.unit_price": "Price each (incl. VAT)",
+ "orders.unit_price_plain": "Price each",
  "orders.unit_price_calc": "Price each (incl. VAT)",
  "orders.vat": "VAT (%)",
  "orders.vat_row": "VAT {pct}%",
