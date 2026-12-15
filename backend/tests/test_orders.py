@@ -222,7 +222,7 @@ def test_an_order_can_be_edited_and_deleted(owner):
 
 def test_the_status_can_be_set_to_every_stage(owner):
     order = new_order(owner)
-    for status in ("in_behandeling", "verwerkt", "verstuurd", "afgehandeld", "geannuleerd", "nieuw"):
+    for status in ("wacht_op_betaling", "in_behandeling", "verwerkt", "verstuurd", "afgehandeld", "geannuleerd", "nieuw"):
         assert owner.patch(f"/api/orders/{order['id']}/status", json={"status": status}, headers=H).get_json()["status"] == status
         assert owner.get(f"/api/orders/{order['id']}").get_json()["status"] == status
 
@@ -235,6 +235,16 @@ def test_an_order_can_be_made_in_progress_and_found_by_that_status(owner):
     assert owner.patch(f"/api/orders/{busy['id']}/status", json={"status": "bezig"}, headers=H).status_code == 400
     copy = owner.post(f"/api/orders/{busy['id']}/duplicate", headers=H).get_json()
     assert copy["status"] == "nieuw"                                                          # a copy starts again, whatever the original was
+
+
+def test_an_order_can_wait_for_payment_and_be_created_edited_and_filtered(owner):
+    waiting = new_order(owner, status="wacht_op_betaling")
+    order = new_order(owner)
+    assert [o["id"] for o in owner.get("/api/orders?status=wacht_op_betaling").get_json()] == [waiting["id"]]
+    saved = owner.put(f"/api/orders/{order['id']}", json={**order, "status": "wacht_op_betaling"}, headers=H)
+    assert saved.status_code == 200 and saved.get_json()["status"] == "wacht_op_betaling"
+    copy = owner.post(f"/api/orders/{waiting['id']}/duplicate", headers=H).get_json()
+    assert copy["status"] == "nieuw"
 
 
 def test_an_order_can_be_cancelled_and_found_by_that_status(owner):
@@ -262,12 +272,15 @@ def test_an_invoiced_order_can_be_cancelled_and_keeps_its_invoice(owner):
 def test_the_status_survives_a_backup_and_a_restore(owner):
     busy = new_order(owner, status="in_behandeling")
     cancelled = new_order(owner, status="geannuleerd")
+    waiting = new_order(owner, status="wacht_op_betaling")
     doc = owner.get("/api/backup", headers=H).get_json()
     owner.delete(f"/api/orders/{busy['id']}", headers=H)
     owner.delete(f"/api/orders/{cancelled['id']}", headers=H)
+    owner.delete(f"/api/orders/{waiting['id']}", headers=H)
     assert post(owner, "/api/backup/restore", doc).status_code == 200
     assert owner.get(f"/api/orders/{busy['id']}").get_json()["status"] == "in_behandeling"
     assert owner.get(f"/api/orders/{cancelled['id']}").get_json()["status"] == "geannuleerd"
+    assert owner.get(f"/api/orders/{waiting['id']}").get_json()["status"] == "wacht_op_betaling"
 
 
 # --- the company details ---------------------------------------------------------------------------------------
