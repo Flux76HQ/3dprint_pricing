@@ -315,12 +315,13 @@ def totals():
 
 
 def _price_without_packaging(project) -> Decimal:
-    """The selling price (incl. VAT) of a calculation without its packaging. A model can have packaging of its own (its cost counts in the model's
-    margin and price), but an order has packaging lines of its own, so a model starts on an order without it: the price is worked out again from the
-    cost price less the packaging, with the margin, VAT and rounding the calculation has. A calculation without packaging gives its stored price."""
+    """The selling price (incl. VAT) of a calculation without its packaging, which is what an order starts from: the order has packaging lines of its own.
+    A calculation keeps its packaging out of the cost price and adds it to the selling price afterwards (`calc.calculate`), so its `sell_price_incl_vat`
+    is already that price. One saved before that (no `packaging_cost` in its totals) had the packaging inside the cost price and the margin on it: its
+    price is worked out again from the cost less the packaging, with the margin, VAT and rounding it has."""
     totals = project["totals"]
     packaging = Decimal(totals.get("subtotals", {}).get("packaging", "0"))
-    if packaging <= 0:
+    if packaging <= 0 or "packaging_cost" in totals:
         return Decimal(totals["sell_price_incl_vat"])
     price = calc.price_from_cost(Decimal(totals["cost_price"]) - packaging, Decimal(project["margin_pct"]), Decimal(project["vat_pct"]), project["price_rounding"])
     return price["sell_price_incl_vat"]

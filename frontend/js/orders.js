@@ -358,8 +358,8 @@ function buildEditor(order, navigate, ctx) {
   const UNIT_SHORT = { stuks: t('unit.pieces'), m: 'm', g: 'g' };
   function modelLines(p) {
     const extras = (p.totals.parts || []).filter((x) => x.group === 'oplader' && Number(x.cost) > 0);
-    // the packaging of the model counts in its margin only: an order has its own packaging lines, so the model's line does not carry it
-    const modelCost = Math.round((Number(p.totals.cost_price) - Number(p.totals.subtotals.charger || 0) - Number(p.totals.subtotals.packaging || 0)) * 100) / 100;
+    // the model's packaging is no part of its cost price any more (a calculation saved before that, without `packaging_cost`, still has it in); an order has its own packaging lines
+    const modelCost = Math.round((Number(p.totals.cost_price) - Number(p.totals.subtotals.charger || 0) - (p.totals.packaging_cost == null ? Number(p.totals.subtotals.packaging || 0) : 0)) * 100) / 100;
     const model = { project_id: p.id, project_number: p.number, description: p.name, quantity: '1', unit_price: '', optional: false,
       cost_price: String(modelCost), margin_pct: '0', vat_pct: str(Number(p.vat_pct)) };      // 0: the extra margin on top of the model's price
     return [model, ...extras.map((x) => {

@@ -241,16 +241,21 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
     const s = result.subtotals;
     const hasMargin = Number(result.margin_amount) > 0 || result.rounding !== 'none';
     const hasVat = Number(result.vat_pct) > 0;
+    const hasPack = Number(result.packaging_cost) > 0;
     totals.replaceChildren(
       ...cost(t('calc.filament'), s.filament), ...cost(t('calc.parts'), s.parts), ...cost(t('calc.charger'), s.charger),
       ...cost(t('calc.sub_parts'), s.parts_and_charger, 'sub'),
-      ...(Number(s.packaging) > 0 ? cost(t('calc.packaging'), s.packaging) : []),
       ...cost(t('calc.depreciation'), s.depreciation), ...cost(t('calc.energy'), s.energy),
       ...cost(t('calc.sub_energy'), s.energy_and_depreciation, 'sub'),
       ...cost(t('calc.total_cost'), result.cost_price, 'grand'),
       ...(hasMargin ? cost(t('calc.margin', { pct: fmt(result.margin_pct_effective) }), result.margin_amount) : []),
-      ...(hasMargin || hasVat ? row(t('calc.sell_excl'), result.sell_price, 'sub') : []),
-      ...(hasVat ? [...row(t('calc.vat', { pct: fmt(result.vat_pct) }), result.vat_amount), ...row(t('calc.sell_incl_vat'), result.sell_price_incl_vat, 'grand')] : []));
+      // The packaging comes after the margin, at its cost: it is no part of the cost price. Without packaging this is the selling price as it always was.
+      ...(hasPack ? row(t('calc.sell_bare_excl'), result.sell_price, 'sub') : (hasMargin || hasVat ? row(t('calc.sell_excl'), result.sell_price, 'sub') : [])),
+      ...(hasPack && hasVat ? row(t('calc.sell_bare_incl'), Number(result.sell_price) + Number(result.vat_amount), 'sub') : []),
+      ...(hasPack ? cost(t('calc.packaging_added'), result.packaging_cost) : []),
+      ...(hasPack ? row(t('calc.sell_excl'), result.sell_price_with_packaging, 'sub') : []),
+      ...(hasVat ? [...row(t('calc.vat', { pct: fmt(result.vat_pct) }), hasPack ? result.vat_amount_with_packaging : result.vat_amount),
+        ...row(t('calc.sell_incl_vat'), hasPack ? result.sell_price_incl_vat_with_packaging : result.sell_price_incl_vat, 'grand')] : []));
     for (const key of Object.keys(costEls)) {
       costEls[key].forEach((el, i) => {
         if (el && result[key][i]) {

@@ -73,7 +73,7 @@ def test_negative_margin_rejected():
         calculate({}, margin_pct=-5)
 
 
-def test_packaging_is_its_own_subtotal_and_counts_towards_the_cost_price():
+def test_packaging_is_its_own_subtotal_and_is_not_in_the_cost_price():
     data = spreadsheet_example()
     data["parts"] = [
         {"label": "Doos", "group": "verpakking", "quantity": 1, "unit": "stuks", "unit_price": "0.85"},
@@ -84,7 +84,21 @@ def test_packaging_is_its_own_subtotal_and_counts_towards_the_cost_price():
     assert out["subtotals"]["packaging"] == "1.45"
     assert out["subtotals"]["parts"] == "0.80"          # packaging is not mixed into parts
     assert out["subtotals"]["parts_and_charger"] == "0.80"
-    assert out["cost_price"] == "4.99"                  # 2.74 + 0.80 + 1.45
+    assert out["cost_price"] == "3.54"                  # 2.74 + 0.80: the packaging is no part of the cost price
+    assert out["packaging_cost"] == "1.45"
+
+
+def test_packaging_is_added_to_the_plain_selling_price_without_a_margin():
+    """Cost price, margin on it (and the rounding), that is the plain price for the internet; then the packaging at cost, and VAT over all of it."""
+    data = spreadsheet_example()
+    data["parts"] = [{"label": "Doos", "group": "verpakking", "quantity": 1, "unit": "stuks", "unit_price": "2.00"}]
+    plain, boxed = calculate(spreadsheet_example(), 50, 21, "x.95"), calculate(data, 50, 21, "x.95")
+    for key in ("cost_price", "margin_amount", "sell_price", "vat_amount", "sell_price_incl_vat", "margin_pct_effective"):
+        assert boxed[key] == plain[key], key                                           # the plain price is the same with or without a box
+    assert boxed["sell_price_with_packaging"] == str(Decimal(plain["sell_price"]) + 2)
+    assert boxed["vat_amount_with_packaging"] == str(Decimal(plain["vat_amount"]) + Decimal("0.42"))
+    assert Decimal(boxed["sell_price_incl_vat_with_packaging"]) == Decimal(plain["sell_price_incl_vat"]) + Decimal("2.42")
+    assert plain["packaging_cost"] == "0.00" and plain["sell_price_incl_vat_with_packaging"] == plain["sell_price_incl_vat"]
 
 
 def test_vat_is_charged_on_the_selling_price_not_the_cost_price():
