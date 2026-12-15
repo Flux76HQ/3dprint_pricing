@@ -1322,6 +1322,7 @@
  "orders.total_excl": "Totaal excl. btw",
  "orders.total_incl": "Totaal incl. btw",
  "orders.unit_price": "Prijs p.s. (incl. btw)",
+ "orders.unit_price_plain": "Prijs p.s.",
  "orders.unit_price_calc": "Prijs p.s. (incl. btw)",
  "orders.vat": "Btw (%)",
  "orders.vat_row": "Btw {pct}%",
