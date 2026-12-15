@@ -1175,7 +1175,7 @@
  "orders.add_accessory_hint": "Choose an accessory from your list (cable, charger...). It is added to the order as an optional line at cost price. Choose one again and the quantity goes up.",
  "orders.add_free_line": "Add a line of your own",
  "orders.add_model": "Add model",
- "orders.add_model_hint": "Find a calculation by number or name. Choose one again and the quantity goes up.",
+ "orders.add_model_hint": "Find a calculation by number or name. Choose one again and the quantity goes up. The amount is the selling price of the whole product, without packaging. If the model has accessories (cable, charger), they become lines of their own on the order and the model's own line is lower: together they are this amount again.",
  "orders.add_packaging": "Add packaging",
  "orders.add_packaging_hint": "Choose packaging material from your list (box, tape, filler...). It is added to the order at cost price and counts towards the order total, but is never a line of its own on the invoice: its cost is in the price of the product. Choose one again and the quantity goes up.",
  "orders.address": "Address (street and number)",
