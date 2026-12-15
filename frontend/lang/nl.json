@@ -1175,7 +1175,7 @@
  "orders.add_accessory_hint": "Kies een accessoire uit je lijst (kabel, lader...). Het komt als optionele regel tegen inkoopprijs op de bestelling. Kies je er een nogmaals, dan gaat het aantal omhoog.",
  "orders.add_free_line": "Eigen regel toevoegen",
  "orders.add_model": "Model toevoegen",
- "orders.add_model_hint": "Zoek een berekening op nummer of naam. Kies je er een nogmaals, dan gaat het aantal omhoog.",
+ "orders.add_model_hint": "Zoek een berekening op nummer of naam. Kies je er een nogmaals, dan gaat het aantal omhoog. Het bedrag erachter is de verkoopprijs van het hele product, zonder verpakking. Heeft het model accessoires (kabel, lader), dan komen die als eigen regels op de bestelling en staat de modelregel zelf lager: samen zijn het weer dit bedrag.",
  "orders.add_packaging": "Verpakking toevoegen",
  "orders.add_packaging_hint": "Kies verpakkingsmateriaal uit je lijst (doos, tape, vulmateriaal...). Het komt tegen inkoopprijs op de bestelling en telt mee in het totaal, maar staat nooit als aparte regel op de factuur: de kosten ervan zitten in de prijs van het product. Kies je er een nogmaals, dan gaat het aantal omhoog.",
  "orders.address": "Adres (straat en nummer)",
