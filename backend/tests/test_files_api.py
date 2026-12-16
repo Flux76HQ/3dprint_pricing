@@ -367,4 +367,4 @@ def test_packaging_flows_through_the_api(owner):
     body = sheet_payload()
     body["data"]["parts"] = [{"group": "verpakking", "label": "Doos", "quantity": 1, "unit": "stuks", "unit_price": "0.85"}]
     res = owner.post("/api/calculate", json=body, headers=H).get_json()
-    assert res["subtotals"]["packaging"] == "0.85" and res["cost_price"] == "3.59"
+    assert res["subtotals"]["packaging"] == "0.85" and res["cost_price"] == "2.74" and res["packaging_cost"] == "0.85"      # the box is not in the cost price
