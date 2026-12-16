@@ -75,7 +75,7 @@ const filamentFilters = () => [
   { key: 'material', label: t('filter.material'), all: t('filter.all_materials'), value: (row) => row.material },
   { key: 'brand', label: t('filter.brand'), all: t('filter.all_brands'), value: (row) => row.brand },
   { key: 'product_type', label: t('filter.type'), all: t('filter.all_types'), value: (row) => row.product_type }];
-const filamentText = (row) => [row.brand, row.product_type, row.colour, row.material, row.barcode, ...(row.barcodes || [])];
+const filamentText = (row) => [row.brand, row.product_type, row.colour, row.colour_hex, String(row.colour_hex || '').replace('#', ''), row.material, row.barcode, ...(row.barcodes || [])];
 
 // Built on every call, so the labels follow the language of the screen.
 function resources() {

@@ -121,6 +121,8 @@ const idText = (id) => (id ? `${t('library.id_short')} ${id}` : null);
 const stockLabel = (g) => [spoolName(g), g.material, idText(g.bambulab_id),
   g.roll_count > 1 ? t('calc.in_stock_rolls', { grams: fmt(g.remaining_g, 0), n: g.roll_count }) : t('calc.in_stock', { grams: fmt(g.remaining_g, 0) })].filter(Boolean).join(' · ');
 const HEX_COLOUR = /^#[0-9a-f]{6}$/i;
+/** The colour code of a kind in stock as it is shown and searched (`#1E88E5`): its rolls' own, else the one the server found (`colour_code`, from the library or SpoolmanDB). */
+const codeOf = (g) => String(g?.colour_code || '').toUpperCase();
 /** A colour as `#rrggbb`: a slicer may write capitals, or a fourth pair for opacity. '' for anything that is no colour. */
 const colourCode = (value) => (/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(value || '') ? value.slice(0, 7).toLowerCase() : '');
 /** A colour as the eye sees it (CIE L*a*b*): in these numbers equal steps look equally far apart, which they do not in red, green, blue. */
@@ -332,7 +334,7 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
       value: kindOf(r.spool_id)?.key || '', placeholder: t('calc.roll_search'), empty: t('calc.roll_none'), onPick: (value) => pick(r, value),
       options: [
         { value: '', label: t('calc.manual') },
-        ...stock.map((g) => ({ value: g.key, label: stockLabel(g), search: `${stockLabel(g)} ${(g.barcodes || []).join(' ')}`, swatch: colourOf(g) })),
+        ...stock.map((g) => ({ value: g.key, label: stockLabel(g), search: `${stockLabel(g)} ${(g.barcodes || []).join(' ')} ${codeOf(g)} ${codeOf(g).slice(1)}`, swatch: colourOf(g), meta: codeOf(g) })),
         ...groups.flatMap((g) => g.slots.map((s) => ({ value: `${PRINTER}${g.printer_id}|${s.label}`, label: slotText(s), swatch: colourCode(s.colours?.[0]) || null,
           group: t(g.connected ? 'calc.in_printer' : 'calc.in_printer_offline', { name: g.name }) }))),
       ] });
@@ -366,6 +368,19 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
     touch(); redraw();
   }
 
+  /** The colour code of a line's filament in a box that is easy to copy, with the colour's name next to it when it is known (the kind's own, and SpoolmanDB's English one
+   *  when that is another word); a code the server looked up says where it came from. */
+  function colourCodeBox(code, kind) {
+    const names = [kind?.colour, kind?.colour_name_en].filter((n, i, all) => n && all.findIndex((m) => m && m.toLowerCase() === n.toLowerCase()) === i);
+    const from = kind && kind.colour_code_from && kind.colour_code_from !== 'roll' ? t(kind.colour_code_from === 'library' ? 'calc.colour_code_from_library' : 'calc.colour_code_from_spoolmandb') : '';
+    const input = h('input', { type: 'text', class: 'mono colour-code-input', readonly: true, value: code, size: 8, 'aria-label': t('calc.colour_code'), title: from, onfocus: (e) => e.target.select() });
+    const copy = h('button', { class: 'btn tool', type: 'button', 'aria-label': t('calc.colour_code_copy'), onclick: async () => {
+      try { await navigator.clipboard.writeText(code); toast(t('common.copied')); } catch { input.select(); toast(t('common.copy_failed'), 'error'); }
+    } }, icon('copy'));
+    const about = [names.join(' · '), from].filter(Boolean).join(' · ');
+    return h('div', { class: 'colour-code-box' }, h('div', { class: 'row nowrap' }, input, copy), about ? h('span', { class: 'hint colour-code-name' }, about) : null);
+  }
+
   function filamentSection() {
     costEls.filament = [];
     // Every line shows its colour: that of the filament chosen from stock, else the one the print file gave the line.
@@ -375,6 +390,8 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
       const row = h('div', { class: 'with-swatch' });
       picker.replaceWith(row);
       row.append(spoolIcon(kind ? colourOf(kind) : colourCode(r.colour) || null, 32), picker);
+      const code = kind ? codeOf(kind) : colourCode(r.colour).toUpperCase();
+      if (code) cell.append(colourCodeBox(code, kind));
       return cell;
     };
     const rows = state.filament.map((r, i) => h('div', { class: 'line filament' },

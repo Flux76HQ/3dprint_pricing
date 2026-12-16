@@ -1313,3 +1313,11 @@ input.mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .
 @media (prefers-reduced-motion: reduce) { .drop-zone { transition: none; } }
 .carrier h4 { margin: 8px 0 0; font-size: .95rem; }
 .carrier .row.between > p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+/* The colour code of a filament line in a box that is easy to copy. */
+.combo-meta { flex: none; margin-left: auto; padding-left: 8px; font-size: .78rem; color: var(--text-muted); }
+.colour-code-box { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 6px; }
+.colour-code-box .colour-code-input { width: 5.9rem; flex: none; font-size: .8rem; padding: 4px 8px; min-height: 0; }
+.colour-code-box .btn { flex: none; padding: 4px 6px; min-height: 0; }
+.colour-code-box .row { gap: 4px; }
+.colour-code-name { min-width: 0; overflow-wrap: anywhere; }
