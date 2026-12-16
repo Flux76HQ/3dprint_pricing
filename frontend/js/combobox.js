@@ -5,8 +5,9 @@ import { fill, h } from './ui.js';
 // "bambu 10103" and "10103 pla" both find the same roll. The ARIA 1.2 pattern for an editable combobox with a list: the input has the focus the whole time and
 // points at the highlighted option (`aria-activedescendant`), the options are never focused.
 //
-// `options` is a list of `{ value, label, search?, group?, swatch? }` in the order they are shown: `label` is what the option says (and what the field says once it
-// is chosen), `search` is the text that is searched (default: the label), `group` a heading shown before its first option, `swatch` a colour (#rrggbb) shown as a dot.
+// `options` is a list of `{ value, label, search?, group?, swatch?, meta? }` in the order they are shown: `label` is what the option says (and what the field says once it
+// is chosen), `search` is the text that is searched (default: the label), `group` a heading shown before its first option, `swatch` a colour (#rrggbb) shown as a dot,
+// `meta` a short text shown after the label in the list only (a colour code), and searched too when `search` is not given.
 // `onPick(value)` is called with the value of the option chosen.
 
 const fold = (text) => String(text || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -17,7 +18,7 @@ export const matches = (search, query) => fold(query).split(/\s+/).filter(Boolea
 const ROOM = 240;                                   // px: less room than this below the field, and more above it, opens the list upwards (a phone's keyboard)
 
 export function comboBox({ options, value = '', placeholder = '', empty = '', onPick }) {
-  const items = options.map((o) => ({ ...o, search: fold(o.search ?? o.label) }));
+  const items = options.map((o) => ({ ...o, search: fold(o.search ?? [o.label, o.meta].filter(Boolean).join(' ')) }));
   const listId = `cb${Math.random().toString(36).slice(2, 9)}`;
   let current = value;
   let query = '';
@@ -53,7 +54,7 @@ export function comboBox({ options, value = '', placeholder = '', empty = '', on
       const dot = h('span', { class: 'combo-dot', 'aria-hidden': 'true' });
       if (o.swatch) dot.style.background = o.swatch; else dot.classList.add('none');
       const li = h('li', { id: `${listId}-${i}`, role: 'option', class: 'combo-option', 'aria-selected': String(o.value === current), onclick: () => pick(o),
-        onpointermove: () => { if (active !== i) { active = i; mark(); } } }, dot, h('span', { class: 'combo-text' }, o.label));
+        onpointermove: () => { if (active !== i) { active = i; mark(); } } }, dot, h('span', { class: 'combo-text' }, o.label), o.meta ? h('code', { class: 'combo-meta' }, o.meta) : null);
       rows.push(li);
       children.push(li);
     });
