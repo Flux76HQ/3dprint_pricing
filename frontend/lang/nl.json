@@ -402,6 +402,8 @@
  "calc.charger_title": "Accessoires (kabels en laders)",
  "calc.col_excl": "Excl. btw",
  "calc.col_sell": "Verkoopprijs",
+ "calc.colour_asked": "Kleur in het bestand: {code}",
+ "calc.colour_asked_title": "De kleur die het printbestand voor deze regel noemt. Het gekozen filament heeft een andere kleurcode: het is de kleur die er het dichtst bij ligt, of wat je zelf koos.",
  "calc.colour_code": "Kleurcode (hex)",
  "calc.colour_code_copy": "Kopieer de kleurcode",
  "calc.colour_code_from_library": "Opgezocht in de bibliotheek",

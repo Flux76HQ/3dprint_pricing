@@ -1375,3 +1375,5 @@ input.mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .
 .colour-code-box .btn { flex: none; padding: 4px 6px; min-height: 0; }
 .colour-code-box .row { gap: 4px; }
 .colour-code-name { min-width: 0; overflow-wrap: anywhere; }
+.colour-asked { gap: 6px; align-items: center; margin-top: 4px; }
+.colour-asked .spool-icon { flex: none; }
