@@ -1,12 +1,12 @@
 import { api, upload } from './api.js';
 import { getLanguage, t } from './i18n.js';
-import { colourOf, spoolIcon, stockTile } from './filament-ui.js';
+import { amsLabel, colourOf, rollCounts, spoolIcon, stockShelfRow, stockTile } from './filament-ui.js';
 import { groupField, groupsView, moveRolls } from './groups.js';
 import { openBulkScan } from './bulk-scan.js';
 import { listView, rowActions } from './listview.js';
 import { goTo } from './pwa.js';
 import { scanBarcode } from './scanner.js';
-import { livePanel, serialField } from './haspelsync.js';
+import { amsPanel, livePanel, serialField } from './haspelsync.js';
 import { bambuBar, cloudSignedIn } from './bambu-cloud.js';
 import { spoolmanBar } from './spoolman.js';
 import { colourLabel, filledText, rowFor, spoolmanDbCatalogue } from './spoolmandb.js';
@@ -824,6 +824,23 @@ function stockView(reloadRolls) {
     return { ...g, rolls: here?.rolls || [], roll_count: here?.roll_count || 0, remaining_g: here?.remaining_g || '0', reserved_g: '0', available_g: here?.remaining_g || '0', low: false };
   };
   const bring = (roll) => view.setPin(pinOf(roll));
+  // Which roll sits in which slot of a printer: asked after the screen is open and never waited for (`amsPanel` tells when it knows), so the stock is drawn without it first.
+  let loaded = () => null;
+  let kinds = [];
+  const status = (kind) => {                                                    // what a kind has in it, for the status chips: the rolls in a printer count as open too
+    const g = scoped(kind);
+    const c = rollCounts(g, loaded);
+    return [c.ams ? 'ams' : null, c.open + c.ams ? 'open' : null, c.sealed ? 'sealed' : null, g.notify_low && g.low ? 'low' : null].filter(Boolean);
+  };
+  const panel = amsPanel({
+    onChange: (find) => { loaded = find; view.refresh(); },
+    onPick: ({ roll_id: rollId, spoolman_id: spoolmanId }) => {                // a slot was clicked: bring up the kind its roll is part of
+      for (const kind of kinds) {
+        const roll = kind.rolls.find((r) => (rollId ? r.id === rollId : spoolmanId != null && r.spoolman_id === spoolmanId));
+        if (roll) { view.setPin({ label: t('ams.pinned', { name: name(kind) }), ref: { rollId: roll.id } }); return; }
+      }
+      toast(t('ams.not_in_stock'));
+    } });
   const state = (g) => (!g.roll_count ? h('span', { class: 'badge muted' }, t('stock.sold_out_short')) : (g.notify_low && g.low ? h('span', { class: 'badge danger' }, t('stock.low_badge')) : null));
   const view = listView({
     id: 'stock', memory: filamentMemory, tilesClass: 'stock-grid',
@@ -831,6 +848,10 @@ function stockView(reloadRolls) {
       submit: labelSearch(bring) },
     pin: { match: (g, ref) => g.spool_ids.includes(ref.rollId) },
     filters: filamentFilters(),
+    chips: { label: t('stock.status'), all: t('stock.chip_all'),
+      options: () => [...(loaded.live ? [['ams', t('stock.chip_ams')]] : []), ['open', t('stock.chip_open')], ['sealed', t('stock.chip_sealed')], ['low', t('stock.chip_low')]],
+      value: status },
+    views: ['tiles', 'shelf', 'list'],
     sorts: [
       { key: 'name', label: t('sort.name'), value: (g) => spoolName(g, ' ') },
       { key: 'material', label: t('sort.material'), value: (g) => norm(g.material) || '~' },
@@ -840,14 +861,15 @@ function stockView(reloadRolls) {
     rowClass: (g) => (scoped(g).roll_count ? '' : 'archived'),
     columns: [
       { label: t('nav.filament'), sort: 'name', cls: 'main', cell: (g) => h('div', { class: 'cell-main' }, spoolIcon(colourOf(g), 28),
-        h('div', {}, h('span', { class: 'cell-title' }, name(g), state(scoped(g))), barcodeNote(g.barcodes || (g.barcode ? [g.barcode] : [])) ? h('div', { class: 'cell-sub muted' }, barcodeNote(g.barcodes || (g.barcode ? [g.barcode] : []))) : null)) },
+        h('div', {}, h('span', { class: 'cell-title' }, name(g), state(scoped(g)), amsLabel(scoped(g), loaded) ? h('span', { class: 'badge-ams' }, amsLabel(scoped(g), loaded)) : null), barcodeNote(g.barcodes || (g.barcode ? [g.barcode] : [])) ? h('div', { class: 'cell-sub muted' }, barcodeNote(g.barcodes || (g.barcode ? [g.barcode] : []))) : null)) },
       { label: t('sort.material'), sort: 'material', cell: (g) => g.material || '—' },
       { label: t('sort.rolls'), sort: 'rolls', cls: 'num', cell: (g) => String(scoped(g).roll_count) },
       { label: t('stock.per_roll_short'), wide: true, cls: 'muted', cell: (g) => (scoped(g).roll_count ? scoped(g).rolls.map((r) => `${fmt(r.remaining_g, 0)} g`).join(', ') : '—') },
       { label: t('sort.left'), sort: 'left', cls: 'num strong', cell: (g) => `${fmt(scoped(g).remaining_g, 0)} g` },
       { label: t('stock.reserved_short'), wide: true, cls: 'num muted', cell: (g) => (Number(scoped(g).reserved_g) > 0 ? `${fmt(scoped(g).reserved_g, 0)} g` : '—') },
       { label: t('stock.available_short'), wide: true, cls: 'num', cell: (g) => (Number(scoped(g).reserved_g) > 0 ? h('span', { class: Number(scoped(g).available_g) < 0 ? 'tile-reserved over' : '' }, `${fmt(scoped(g).available_g, 0)} g`) : '—') }],
-    tile: (g) => stockTile(scoped(g)),
+    tile: (g) => stockTile(scoped(g), loaded),
+    shelf: (g) => stockShelfRow(scoped(g), loaded),
     // Totals per material, of what is listed: they follow the search and the filters.
     summary(groups) {
       const materials = new Map();
@@ -865,10 +887,10 @@ function stockView(reloadRolls) {
     empty: `${t('filament.empty')} ${t('common.add_first')}`, noMatch: t('stock.none_match'),
   });
   async function load() {
-    try { view.setItems((await api('GET', '/api/spools/stock')).groups); } catch (e) { toast(e.message, 'error'); }
+    try { kinds = (await api('GET', '/api/spools/stock')).groups; view.setItems(kinds); } catch (e) { toast(e.message, 'error'); }
     reloadRolls?.();
   }
-  return { el: view.el, load, view };
+  return { el: h('div', { class: 'stock-page' }, panel, view.el), load, view };
 }
 
 export function resourceView(key, sub) {
