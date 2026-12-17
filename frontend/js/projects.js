@@ -137,7 +137,7 @@ function colourGap(a, b) {
   const [p, q] = [lab(a), lab(b)];
   return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
 }
-const SAME_COLOUR = 22;                           // a slicer's colour and a roll's are never typed the same: this close counts as the same
+const SAME_COLOUR = 10;                           // a slicer's colour and a roll's are never typed the same: this close counts as the same (22 took cream for white)
 const PRINT_COLOUR_APART = 10;                    // two colours of the print that look less different than this are offered once
 const blankFilament = () => ({ spool_id: '', colour: '', label: '', grams: '', price_per_kg: '' });
 const blankPart = (group) => ({ group, packaging_id: '', part_id: '', accessory_id: '', label: '', quantity: '1', unit: 'stuks', unit_price: '' });
@@ -392,6 +392,12 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
       row.append(spoolIcon(kind ? colourOf(kind) : colourCode(r.colour) || null, 32), picker);
       const code = kind ? codeOf(kind) : colourCode(r.colour).toUpperCase();
       if (code) cell.append(colourCodeBox(code, kind));
+      // A line on a kind keeps the colour the print file gave it: shown when it is not the kind's own, so it is plain that the nearest colour was taken,
+      // and two lines on one kind can be told apart.
+      const asked = colourCode(r.colour);
+      if (kind && asked && asked !== colourOf(kind)) {
+        cell.append(h('div', { class: 'row nowrap hint colour-asked', title: t('calc.colour_asked_title') }, spoolIcon(asked, 18), h('span', {}, t('calc.colour_asked', { code: asked.toUpperCase() }))));
+      }
       return cell;
     };
     const rows = state.filament.map((r, i) => h('div', { class: 'line filament' },

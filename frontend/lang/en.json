@@ -402,6 +402,8 @@
  "calc.charger_title": "Accessories (cables and chargers)",
  "calc.col_excl": "Excl. VAT",
  "calc.col_sell": "Selling price",
+ "calc.colour_asked": "Colour in the file: {code}",
+ "calc.colour_asked_title": "The colour the print file gives this line. The filament chosen has another colour code: the colour nearest to it, or what you picked yourself.",
  "calc.colour_code": "Colour code (hex)",
  "calc.colour_code_copy": "Copy the colour code",
  "calc.colour_code_from_library": "Looked up in the library",
