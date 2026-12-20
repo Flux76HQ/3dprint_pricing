@@ -76,8 +76,7 @@ afgerond op hele uren**: 3,06 uur rekent als 4 uur.
 
 **Zakelijk verkopen:** over de verkoopprijs (kostprijs + marge) komt **btw** (standaard 21%, per berekening aan te
 passen; 0 = geen btw). Inkoopprijzen voer je excl. btw in. De **verkoopprijs van een model** bepaal je in de berekening zelf: kostprijs, **marge**, **btw** en de
-**afronding** van de prijs incl. btw (op 5/10/50 cent, hele euro's of eindigend op ,95/,99; het veld *Prijs incl. btw afronden*): de prijs incl. btw wordt dan naar boven afgerond, je marge geldt als *minimum* en de btw wordt uit de ronde prijs gehaald. Een bestelling begint met die prijs (zie *Bestellingen en facturen*). Standaard btw en
-standaard afronding voor nieuwe modellen stel je in onder *Instellingen → Zakelijk → Btw en afronding*. Daar kies je ook de **valuta** (euro, Amerikaanse dollar, pond, enzovoort): alleen de weergave van bedragen en de factuur veranderen, bestaande prijzen worden niet omgerekend, en de SEPA-betaal-QR op de factuur verschijnt alleen bij euro's (het onderdeel *Zakelijk* zet je eerst aan onder *Instellingen → Algemeen*). Onder *Instellingen → Algemeen* kun je kostprijs, subtotalen en
+**afronding** van de prijs incl. btw (op 5/10/50 cent, hele euro's of eindigend op ,95/,99; het veld *Prijs incl. btw afronden*): de prijs incl. btw wordt dan naar boven afgerond, je marge geldt als *minimum* en de btw wordt uit de ronde prijs gehaald. Een bestelling begint met die prijs (zie *Bestellingen en facturen*). Standaard btw voor nieuwe modellen stel je in onder *Instellingen → Zakelijk → Btw*; de standaard afronding voor nieuwe modellen en de **valuta** kies je (als beheerder) onder *Instellingen → Algemeen*. De valuta (euro, Amerikaanse dollar, pond, enzovoort): alleen de weergave van bedragen en de factuur veranderen, bestaande prijzen worden niet omgerekend, en de SEPA-betaal-QR op de factuur verschijnt alleen bij euro's. Onder *Bedrijfsgegevens* kies je het **papierformaat** van de ingebouwde factuur (A4 of Letter); een eigen sjabloon (PDF of Word) houdt zijn eigen formaat (het onderdeel *Zakelijk* zet je eerst aan onder *Instellingen → Algemeen*). Onder *Instellingen → Algemeen* kun je kostprijs, subtotalen en
 marge **blurren** op de berekeningenpagina (ook met de knop “Kosten verbergen” daar), handig als een klant meekijkt. Dat geldt ook in de lijstweergave: de bedragen in de kolom *Kostprijs* zijn dan onleesbaar, de verkoopprijs niet.
 
 ## Starten (Docker)
@@ -552,7 +551,7 @@ De onderdelen van *Instellingen* staan in het **menu links, onder *Instellingen*
 | **Algemeen** | kostprijs en marge blurren, de schakelaar **Zakelijk**, app installeren |
 | **Weergave** | taal, thema, accentkleur |
 | **Beveiliging** | passkeys en herstelcodes, wachtwoord en tweestapsverificatie |
-| **Zakelijk** | btw en afronding, bedrijfsgegevens, factuursjabloon; alleen zichtbaar voor beheerders, en als de schakelaar *Zakelijk* onder *Algemeen* aan staat (de voorkeur `business_mode`, per account) |
+| **Zakelijk** | btw, bedrijfsgegevens, factuursjabloon; alleen zichtbaar voor beheerders, en als de schakelaar *Zakelijk* onder *Algemeen* aan staat (de voorkeur `business_mode`, per account) |
 | **Labels** | alleen beheerders (groep *Gegevens*, ook zonder de schakelaar *Zakelijk*): de labelsjablonen voor een bestelling, met vel, opmaak en de velden die op het label komen; zie *Bestellingen en facturen* |
 | **Filamenten** | de filamentbibliotheek: specificaties van filamenten, een Bambu Lab-factuur inlezen, JSON-export en -import en synchroniseren met GitHub; zie *Filamentbibliotheek* |
 | **Notificaties** | meldingen (dit apparaat, testmelding, verbindingscontrole, apparatenlijst) en stille uren; *nieuwe versie* en de drempels voor *filament bijna op* alleen voor beheerders |

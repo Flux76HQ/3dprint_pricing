@@ -1,0 +1,4 @@
+{"entries": [
+  {"type": "improved", "nl": "Valuta en standaard afronding stel je nu in onder Instellingen → Algemeen (als beheerder), ook zonder het onderdeel Zakelijk.", "en": "Currency and the default rounding are now set under Settings → General (as an administrator), also without the Business part."},
+  {"type": "new", "nl": "De ingebouwde factuur kan nu op Letter in plaats van A4 (Instellingen → Zakelijk → Bedrijfsgegevens).", "en": "The built-in invoice can now be Letter instead of A4 (Settings → Business → Company details)."}
+]}
