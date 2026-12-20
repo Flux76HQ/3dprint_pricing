@@ -24,7 +24,7 @@ bp = Blueprint("reports", __name__, url_prefix="/api/reports")
 
 PERIODS = ("week", "month", "year")
 COUNTED = ("verstuurd", "afgehandeld")                # an order that is sent or done has earned its money
-NOT_YET = ("nieuw", "in_behandeling", "verwerkt")                        # counted only when asked for; a `geannuleerd` order is in neither list: it never earns anything
+NOT_YET = ("nieuw", "wacht_op_betaling", "in_behandeling", "verwerkt")                        # counted only when asked for; a `geannuleerd` order is in neither list: it never earns anything
 CENT = Decimal("0.01")
 MAX_OFFSET = 600                                       # how far back (or on) the period may be moved
 

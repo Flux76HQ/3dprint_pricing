@@ -121,6 +121,8 @@ const idText = (id) => (id ? `${t('library.id_short')} ${id}` : null);
 const stockLabel = (g) => [spoolName(g), g.material, idText(g.bambulab_id),
   g.roll_count > 1 ? t('calc.in_stock_rolls', { grams: fmt(g.remaining_g, 0), n: g.roll_count }) : t('calc.in_stock', { grams: fmt(g.remaining_g, 0) })].filter(Boolean).join(' · ');
 const HEX_COLOUR = /^#[0-9a-f]{6}$/i;
+/** The colour code of a kind in stock as it is shown and searched (`#1E88E5`): its rolls' own, else the one the server found (`colour_code`, from the library or SpoolmanDB). */
+const codeOf = (g) => String(g?.colour_code || '').toUpperCase();
 /** A colour as `#rrggbb`: a slicer may write capitals, or a fourth pair for opacity. '' for anything that is no colour. */
 const colourCode = (value) => (/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(value || '') ? value.slice(0, 7).toLowerCase() : '');
 /** A colour as the eye sees it (CIE L*a*b*): in these numbers equal steps look equally far apart, which they do not in red, green, blue. */
@@ -135,7 +137,7 @@ function colourGap(a, b) {
   const [p, q] = [lab(a), lab(b)];
   return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
 }
-const SAME_COLOUR = 22;                           // a slicer's colour and a roll's are never typed the same: this close counts as the same
+const SAME_COLOUR = 10;                           // a slicer's colour and a roll's are never typed the same: this close counts as the same (22 took cream for white)
 const PRINT_COLOUR_APART = 10;                    // two colours of the print that look less different than this are offered once
 const blankFilament = () => ({ spool_id: '', colour: '', label: '', grams: '', price_per_kg: '' });
 const blankPart = (group) => ({ group, packaging_id: '', part_id: '', accessory_id: '', label: '', quantity: '1', unit: 'stuks', unit_price: '' });
@@ -241,16 +243,21 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
     const s = result.subtotals;
     const hasMargin = Number(result.margin_amount) > 0 || result.rounding !== 'none';
     const hasVat = Number(result.vat_pct) > 0;
+    const hasPack = Number(result.packaging_cost) > 0;
     totals.replaceChildren(
       ...cost(t('calc.filament'), s.filament), ...cost(t('calc.parts'), s.parts), ...cost(t('calc.charger'), s.charger),
       ...cost(t('calc.sub_parts'), s.parts_and_charger, 'sub'),
-      ...(Number(s.packaging) > 0 ? cost(t('calc.packaging'), s.packaging) : []),
       ...cost(t('calc.depreciation'), s.depreciation), ...cost(t('calc.energy'), s.energy),
       ...cost(t('calc.sub_energy'), s.energy_and_depreciation, 'sub'),
       ...cost(t('calc.total_cost'), result.cost_price, 'grand'),
       ...(hasMargin ? cost(t('calc.margin', { pct: fmt(result.margin_pct_effective) }), result.margin_amount) : []),
-      ...(hasMargin || hasVat ? row(t('calc.sell_excl'), result.sell_price, 'sub') : []),
-      ...(hasVat ? [...row(t('calc.vat', { pct: fmt(result.vat_pct) }), result.vat_amount), ...row(t('calc.sell_incl_vat'), result.sell_price_incl_vat, 'grand')] : []));
+      // The packaging comes after the margin, at its cost: it is no part of the cost price. Without packaging this is the selling price as it always was.
+      ...(hasPack ? row(t('calc.sell_bare_excl'), result.sell_price, 'sub') : (hasMargin || hasVat ? row(t('calc.sell_excl'), result.sell_price, 'sub') : [])),
+      ...(hasPack && hasVat ? row(t('calc.sell_bare_incl'), Number(result.sell_price) + Number(result.vat_amount), 'sub') : []),
+      ...(hasPack ? cost(t('calc.packaging_added'), result.packaging_cost) : []),
+      ...(hasPack ? row(t('calc.sell_excl'), result.sell_price_with_packaging, 'sub') : []),
+      ...(hasVat ? [...row(t('calc.vat', { pct: fmt(result.vat_pct) }), hasPack ? result.vat_amount_with_packaging : result.vat_amount),
+        ...row(t('calc.sell_incl_vat'), hasPack ? result.sell_price_incl_vat_with_packaging : result.sell_price_incl_vat, 'grand')] : []));
     for (const key of Object.keys(costEls)) {
       costEls[key].forEach((el, i) => {
         if (el && result[key][i]) {
@@ -327,7 +334,7 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
       value: kindOf(r.spool_id)?.key || '', placeholder: t('calc.roll_search'), empty: t('calc.roll_none'), onPick: (value) => pick(r, value),
       options: [
         { value: '', label: t('calc.manual') },
-        ...stock.map((g) => ({ value: g.key, label: stockLabel(g), search: `${stockLabel(g)} ${(g.barcodes || []).join(' ')}`, swatch: colourOf(g) })),
+        ...stock.map((g) => ({ value: g.key, label: stockLabel(g), search: `${stockLabel(g)} ${(g.barcodes || []).join(' ')} ${codeOf(g)} ${codeOf(g).slice(1)}`, swatch: colourOf(g), meta: codeOf(g) })),
         ...groups.flatMap((g) => g.slots.map((s) => ({ value: `${PRINTER}${g.printer_id}|${s.label}`, label: slotText(s), swatch: colourCode(s.colours?.[0]) || null,
           group: t(g.connected ? 'calc.in_printer' : 'calc.in_printer_offline', { name: g.name }) }))),
       ] });
@@ -361,6 +368,19 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
     touch(); redraw();
   }
 
+  /** The colour code of a line's filament in a box that is easy to copy, with the colour's name next to it when it is known (the kind's own, and SpoolmanDB's English one
+   *  when that is another word); a code the server looked up says where it came from. */
+  function colourCodeBox(code, kind) {
+    const names = [kind?.colour, kind?.colour_name_en].filter((n, i, all) => n && all.findIndex((m) => m && m.toLowerCase() === n.toLowerCase()) === i);
+    const from = kind && kind.colour_code_from && kind.colour_code_from !== 'roll' ? t(kind.colour_code_from === 'library' ? 'calc.colour_code_from_library' : 'calc.colour_code_from_spoolmandb') : '';
+    const input = h('input', { type: 'text', class: 'mono colour-code-input', readonly: true, value: code, size: 8, 'aria-label': t('calc.colour_code'), title: from, onfocus: (e) => e.target.select() });
+    const copy = h('button', { class: 'btn tool', type: 'button', 'aria-label': t('calc.colour_code_copy'), onclick: async () => {
+      try { await navigator.clipboard.writeText(code); toast(t('common.copied')); } catch { input.select(); toast(t('common.copy_failed'), 'error'); }
+    } }, icon('copy'));
+    const about = [names.join(' · '), from].filter(Boolean).join(' · ');
+    return h('div', { class: 'colour-code-box' }, h('div', { class: 'row nowrap' }, input, copy), about ? h('span', { class: 'hint colour-code-name' }, about) : null);
+  }
+
   function filamentSection() {
     costEls.filament = [];
     // Every line shows its colour: that of the filament chosen from stock, else the one the print file gave the line.
@@ -370,6 +390,14 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
       const row = h('div', { class: 'with-swatch' });
       picker.replaceWith(row);
       row.append(spoolIcon(kind ? colourOf(kind) : colourCode(r.colour) || null, 32), picker);
+      const code = kind ? codeOf(kind) : colourCode(r.colour).toUpperCase();
+      if (code) cell.append(colourCodeBox(code, kind));
+      // A line on a kind keeps the colour the print file gave it: shown when it is not the kind's own, so it is plain that the nearest colour was taken,
+      // and two lines on one kind can be told apart.
+      const asked = colourCode(r.colour);
+      if (kind && asked && asked !== colourOf(kind)) {
+        cell.append(h('div', { class: 'row nowrap hint colour-asked', title: t('calc.colour_asked_title') }, spoolIcon(asked, 18), h('span', {}, t('calc.colour_asked', { code: asked.toUpperCase() }))));
+      }
       return cell;
     };
     const rows = state.filament.map((r, i) => h('div', { class: 'line filament' },
@@ -469,8 +497,9 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
       filamentSection(),
       partsSection('onderdeel', t('calc.other_parts'), parts.length ? t('calc.other_parts_hint') : t('calc.parts_tip')),
       partsSection('oplader', t('calc.charger_title'), accessories.length ? t('calc.charger_hint') : t('calc.accessories_tip')),
-      // Packaging is added on the order now; a calculation saved with packaging keeps it (and its cost) until the lines are removed.
-      state.parts.some((r) => r.group === 'verpakking') ? partsSection('verpakking', t('calc.packaging_title'), t('calc.packaging_hint'), false) : null,
+      // The usual packaging of the model: its cost counts in the margin and the price shown here, but an order starts from the price without it
+      // (the order has its own packaging lines, which can be a bigger box when someone orders more).
+      partsSection('verpakking', t('calc.packaging_title'), t('calc.packaging_hint')),
       printSection());
     renderTotals();
   }

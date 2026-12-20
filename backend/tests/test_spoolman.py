@@ -798,3 +798,12 @@ def test_the_connection_passes_on_a_verdict_and_nothing_of_what_spoolman_said(ow
 def test_everybody_signed_in_may_ask_for_the_state_and_nobody_else(app, owner, server):
     assert connection(join_with_passkey(app, owner))["state"] == "active"
     assert app.test_client().get("/api/spoolman/connection").status_code == 401
+
+
+def test_a_roll_in_the_stock_names_its_spool_so_a_slot_of_a_printer_can_be_found_among_them(owner, server):
+    """The AMS markers on the stock screen match what a printer reports (a Spoolman spool number) with the rolls of a kind; a roll typed in by hand has none."""
+    server.spools = [spool(7, remaining=400.0)]
+    sync(owner)
+    make(owner, "/api/spools", {"brand": "Eigen", "colour": "Zwart", "material": "PLA", "roll_weight_g": 1000, "remaining_g": 1000, "price": 20})
+    ids = sorted((r["spoolman_id"] for g in owner.get("/api/spools/stock").get_json()["groups"] for r in g["rolls"]), key=lambda n: (n is None, n))
+    assert ids == [7, None]

@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 
 from flask import Blueprint, g, jsonify, request
 
-from . import filament_groups, invoice_docs, invoice_numbers, labels, lowstock, preferences, push, reservations, stock, stock_items
+from . import colour_codes, filament_groups, invoice_docs, invoice_numbers, labels, lowstock, preferences, push, reservations, stock
 from .calc import PART_UNITS, ROUNDINGS, calculate
 from .db import id_list, next_number
 from .http import ApiError, config, json_body, login_required, pool, require_admin
@@ -427,6 +427,7 @@ def _stock(conn) -> dict:
     groups = stock.groups(stock.fetch(conn))
     reservations.add_to_stock(conn, groups)               # what the open orders hold of each kind, and what is left after that
     _bambulab_ids(conn, groups)                           # the Bambu Lab ID of each kind: its rolls' own, else the library's
+    colour_codes.add_to_stock(conn, groups)               # its colour code: its rolls' own, else the library's or SpoolmanDB's (`colour_hex` stays what the rolls hold)
     limits = lowstock.settings(preferences.shared(conn))
     materials: dict[str, dict] = {}
     for g_ in groups:
