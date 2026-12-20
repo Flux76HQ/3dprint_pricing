@@ -27,6 +27,7 @@ moet minstens dat toestaan"), nooit als directive van één proxy. Anders: "No l
 - [ ] `VERSION` is onaangeroerd (de pijplijn verhoogt hem met 0,1 zodra de pull request in `beta` is gemerged; label de pull request `version:major` / `version:patch` als het geen minor mag zijn).
 - [ ] De branch is gebaseerd op `beta`, deze pull request gaat naar `beta` en is actueel met `beta` (`python scripts/update_branch.py`).
 - [ ] Er staan geen geheimen of `.env`-bestanden in de commit.
+- [ ] Een changelog-fragment `changelog.d/<naam>.json` zegt wat er voor een gebruiker veranderde, in het Nederlands en Engels, of de pull request heeft het label `no-changelog` (`changelog-check`).
 - [ ] `docs/handleiding.md` is bijgewerkt als draaien, deployen of back-ups veranderden.
 - [ ] `README.md` en `README.nl.md` lopen gelijk (zelfde secties, zelfde volgorde, zelfde schermafbeeldingen uit `docs/assets/`).
 - [ ] Tests toegevoegd of aangepast; `cd backend && PYTHONPATH=. python -m pytest -q` slaagt.

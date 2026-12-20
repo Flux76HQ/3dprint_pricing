@@ -9,6 +9,7 @@ import { salesView } from './sales.js';
 import { stockOverviewView } from './stock-overview.js';
 import { ACCENTS, settingsMenu, settingsSection, settingsView } from './settings.js';
 import { initRelease, redrawRelease, releaseAvailable, stopRelease } from './release.js';
+import { initWhatsNew } from './whatsnew.js';
 import { initUpdates, setDirty } from './updates.js';
 import { maybeShowInstallBanner } from './install.js';
 import { maybeOfferPush } from './push.js';
@@ -239,6 +240,7 @@ async function start() {
   else setPrefs({ language: getLanguage() });
   route();
   if (session.user.role === 'admin') initRelease();   // only an administrator can act on a new version, and only they may ask the server for it
+  initWhatsNew();                                     // what is new in this release, once, for everybody (whatsnew.js)
   maybeShowInstallBanner();
   maybeOfferPush();
 }

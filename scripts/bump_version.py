@@ -13,6 +13,11 @@ two merges close together would otherwise earn one number. Every first-parent co
 request; each that changed a protected, non-documentation path raises the **minor** number (`X.Y.Z` -> `X.(Y+1).0`). Its label chooses
 another part: `version:major` (a breaking change or a milestone) or `version:patch` (a fix). Run twice, the second run finds nothing to do.
 
+The changelog moves with the number (`changelog.py`): a pull request adds a fragment `changelog.d/<name>.json` because it cannot know its number,
+and here, where the number is given out, the fragments of the pull requests that earned it become `changelog/<version>.json` (dated by the merge) and
+leave `changelog.d/`. Fragments that came with a documentation-only merge belong to the next number that is raised, or, when none follows in the same
+run, to the last one of this run. They go into the same `Version X.Y.Z` commit as VERSION.
+
 The Home Assistant app's `version` (homeassistant/config.yaml) is the tag of the image it is built on, and that tag exists only once a release has
 been published. So raising VERSION leaves it alone, and `--sync-addon` (run by the `docker` workflow at a promotion) sets it.
 
@@ -27,6 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import changelog
 from check_version_bump import is_doc_only, is_protected, normalize, parse_version
 
 PARTS = ("patch", "minor", "major")
@@ -123,6 +129,55 @@ def plan(after: str = "HEAD", since: str = None, labels_for=lambda commit: []) -
     return current, format_version(version), steps
 
 
+def fragments_added(commit: str) -> list:
+    """The changelog fragments this merged pull request brought (none for a commit that is not one)."""
+    if len(git("rev-list", "--parents", "-n", "1", commit).split()) < 2:
+        return []
+    return [p for p in git("diff", "--name-only", "--diff-filter=A", f"{commit}^1", commit, "--", str(changelog.FRAGMENTS)).splitlines() if p.endswith(".json")]
+
+
+def fragments_per_step(after: str, since: str, steps: list) -> dict:
+    """{commit of a step: [fragment paths]}: what each number raised in this run is to carry. A fragment comes with the first step at or after the
+    merge that brought it. Every other fragment that is in `changelog.d` at `after` (one that came with a documentation-only merge after the last step,
+    or one that an earlier run left because it was wrong and has been corrected since) goes with the last step: the next run counts from the commit
+    this one makes, so nothing left would ever be seen again."""
+    wanted, pending, found = {step[0] for step in steps}, [], {}
+    for commit in merged_since(since, after):
+        pending += fragments_added(commit)
+        if commit in wanted:
+            found[commit], pending = pending, []
+    if steps:
+        in_tree = [p for p in git("ls-tree", "-r", "--name-only", after, "--", str(changelog.FRAGMENTS)).splitlines() if p.endswith(".json")]
+        taken = {p for paths in found.values() for p in paths}
+        found[steps[-1][0]] = found.get(steps[-1][0], []) + [p for p in pending + in_tree if p not in taken]
+        found[steps[-1][0]] = list(dict.fromkeys(found[steps[-1][0]]))
+    return found
+
+
+def write_changelog(after: str, since: str, steps: list) -> tuple:
+    """Make `changelog/<version>.json` for every step that has fragments, and take the fragments away. The text is read from `after` (a fragment
+    that a later pull request corrected is as corrected); one that is gone from there was taken out on purpose. A fragment that is not valid is left
+    where it is with a warning: a typo must not stop a release, and the next run picks it up once it has been corrected. Returns (the files
+    written, the fragments taken away)."""
+    written, removed = [], []
+    for commit, paths in fragments_per_step(after, since, steps).items():
+        version = next(step[2] for step in steps if step[0] == commit)
+        entries = []
+        for path in paths:
+            shown = subprocess.run(["git", "--no-pager", "show", f"{after}:{path}"], capture_output=True, text=True)
+            if shown.returncode == 0:
+                try:
+                    entries += changelog.validate_entries(json.loads(shown.stdout), path)
+                except ValueError as exc:                                    # includes JSON that does not parse
+                    print(f"::warning::{path} is left in {changelog.FRAGMENTS}: {exc}", file=sys.stderr)
+                    continue
+            Path(path).unlink(missing_ok=True)
+            removed.append(path)
+        if entries:
+            written.append(changelog.write_release(version, git("show", "-s", "--format=%cs", commit).strip(), entries))
+    return written, removed
+
+
 def write_addon_version(version: str) -> bool:
     """The Home Assistant app is built on the image of the same number (homeassistant/Dockerfile). True when the file changed."""
     if not ADDON_CONFIG.exists():
@@ -144,6 +199,8 @@ def raise_version(args) -> bool:
         print(f"Nothing merged since VERSION last changed raised it. VERSION stays {current}.")
         return False
     Path("VERSION").write_text(new, encoding="utf-8")
+    for path in write_changelog(args.after, args.since or last_version_commit(args.after), steps)[0]:
+        print(f"  {path} written")
     print(f"VERSION raised: {current} -> {new}")
     return True
 
@@ -164,7 +221,13 @@ def raise_and_push(args) -> None:
             print(f"Nothing merged since VERSION last changed raised it. VERSION stays {current}.")
             return
         Path("VERSION").write_text(new, encoding="utf-8")
-        git("commit", "-m", commit_message(new, steps), "VERSION")
+        written, removed = write_changelog(args.after, args.since or last_version_commit(args.after), steps)
+        for path in written:
+            print(f"  {path} written")
+        git("add", "--", "VERSION", *map(str, written))
+        if removed:
+            git("rm", "-q", "--cached", "--ignore-unmatch", "--", *removed)
+        git("commit", "-m", commit_message(new, steps))
         pushed = subprocess.run(["git", "--no-pager", "push", "origin", f"HEAD:{args.push}"], capture_output=True, text=True)
         if pushed.returncode == 0:
             print(f"VERSION raised: {current} -> {new} (pushed to {args.push})")
