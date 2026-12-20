@@ -39,7 +39,8 @@ export async function upload(path, formData, method = 'POST') {
   return data;
 }
 
-/** Fetches a file the server sends as an attachment (a POST when making it changes something). Resolves { blob, name }.
+/** Fetches a file the server sends as an attachment (a POST when making it changes something). Resolves { blob, name, headers } (the headers of the answer,
+ *  for a number the server tells besides the file).
  *  `onProgress(received, total)` is called as the body arrives (total is 0 when the server did not say how big it is). */
 export async function downloadFile(path, { method = 'GET', onProgress } = {}) {
   let res;
@@ -49,7 +50,7 @@ export async function downloadFile(path, { method = 'GET', onProgress } = {}) {
     throw new ApiError(res.status, data.error || t('api.error_status', { status: res.status }));
   }
   const name = /filename="?([^";]+)"?/.exec(res.headers.get('Content-Disposition') || '')?.[1] || 'download';
-  if (!onProgress || !res.body) return { blob: await res.blob(), name };
+  if (!onProgress || !res.body) return { blob: await res.blob(), name, headers: res.headers };
   const total = Number(res.headers.get('Content-Length')) || 0;
   const reader = res.body.getReader();
   const chunks = [];
@@ -64,7 +65,7 @@ export async function downloadFile(path, { method = 'GET', onProgress } = {}) {
       onProgress(received, total);
     }
   } catch { throw new ApiError(0, t('api.no_connection')); }
-  return { blob: new Blob(chunks, { type: res.headers.get('Content-Type') || '' }), name };
+  return { blob: new Blob(chunks, { type: res.headers.get('Content-Type') || '' }), name, headers: res.headers };
 }
 
 /** Sends a file as the raw request body, telling how far it is: `onProgress(sent, total)` while it goes, `onSent()` once all of it
