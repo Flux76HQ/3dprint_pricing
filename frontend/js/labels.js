@@ -28,7 +28,7 @@ export const placeAfter = (slots, slot, count) => slots[(Math.max(slots.findInde
 export const pagesFor = (slots, slot, count) => (count ? Math.ceil((Math.max(slots.findIndex((s) => s.id === slot), 0) + count) / slots.length) : 0);
 
 /**
- * The labels of the orders you pick, in one PDF (Orders -> *Print labels*). Pick the template and the place on the first sheet; the stages say which orders
+ * The labels of the orders you pick, in one PDF (Orders -> *Print labels*). Pick the template (the place on the first sheet starts at 1, whatever the last label left behind, and can be changed); the stages say which orders
  * are on the list (the open ones to begin with) and every order on it has a tick of its own, and a second one for the carrier's label (PostNL) when the order
  * has one. Ticked ones get a place on the sheet each, one after the other, and a new sheet starts when it is full. An order that has a carrier's label starts
  * with that one ticked and its own label not: the carrier's label is the one that goes on the parcel. `orders` is what the list shows (`id`, `number`,
@@ -39,7 +39,7 @@ export function bulkLabelDialog({ orders, statuses, open, templates }) {
   return new Promise((resolve) => {
     const body = h('div', { class: 'stack' });
     const dialog = enhanceDialog(h('dialog', { class: 'glass sheet' }, body));
-    const choice = readLabelChoice();
+    const choice = { ...readLabelChoice(), slot: 1 };                         // a batch always starts at the first place of a sheet; the remembered place is for single labels
     const sorted = [...orders].sort((a, b) => Number(a.number) - Number(b.number));
     const listed = new Set(open);                                            // the stages whose orders are on the list
     const ticked = new Set();                                                // `<id>:own` / `<id>:carrier` of what is ticked; kept while the order is on the list
