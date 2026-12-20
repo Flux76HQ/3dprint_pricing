@@ -1085,6 +1085,10 @@ export function settingsView(ctx, requested) {
     algemeen: () => [
       h('div', { class: 'glass card stack' }, h('h2', {}, t('settings.tab_general')),
         switchRow(t('appearance.blur'), t('appearance.blur_hint'), !!ctx.prefs.blur_costs, (on) => setPrefs({ blur_costs: on })),
+        admin ? field(t('business.currency'), h('select', { onchange: (e) => setPrefs({ currency: e.target.value }) },
+          CURRENCIES.map((c) => h('option', { value: c, selected: (ctx.prefs.currency || 'EUR') === c }, currencyName(c)))), t('business.currency_hint')) : null,
+        admin ? field(t('business.rounding'), h('select', { onchange: (e) => setPrefs({ price_rounding: e.target.value }) },
+          ROUNDINGS.map(([v, l]) => h('option', { value: v, selected: (ctx.prefs.price_rounding || 'none') === v }, t(l))))) : null,
         admin ? switchRow(t('general.business'), t('general.business_hint'), businessOn(), async (on) => { await setPrefs({ business_mode: on }); drawSubnav(); }) : null),
       installCard()],
     weergave: () => {
@@ -1107,11 +1111,7 @@ export function settingsView(ctx, requested) {
           field(t('business.vat'), numberInput(ctx.prefs.vat_pct ?? '21', (v) => {
             clearTimeout(vatTimer);
             vatTimer = setTimeout(() => setPrefs({ vat_pct: v.replace(',', '.') }), 600);
-          }, { list: 'vat-presets-settings' }), t('business.vat_hint')),
-          field(t('business.rounding'), h('select', { onchange: (e) => setPrefs({ price_rounding: e.target.value }) },
-            ROUNDINGS.map(([v, l]) => h('option', { value: v, selected: (ctx.prefs.price_rounding || 'none') === v }, t(l))))),
-          field(t('business.currency'), h('select', { onchange: (e) => setPrefs({ currency: e.target.value }) },
-            CURRENCIES.map((c) => h('option', { value: c, selected: (ctx.prefs.currency || 'EUR') === c }, currencyName(c)))), t('business.currency_hint'))),
+          }, { list: 'vat-presets-settings' }), t('business.vat_hint'))),
         h('datalist', { id: 'vat-presets-settings' }, ['0', '9', '21'].map((v) => h('option', { value: v })))),
       companyCard(ctx), qrCard(ctx), invoiceLogoCard(), invoiceTemplateCard()],
     labels: () => [labelTemplatesCard(ctx)],
