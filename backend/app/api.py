@@ -655,6 +655,10 @@ def validated_preferences(body: dict) -> dict:
         if body["price_rounding"] not in ROUNDINGS:
             raise ApiError(400, "err.rounding")
         prefs["price_rounding"] = body["price_rounding"]
+    if "currency" in body:
+        if body["currency"] not in preferences.CURRENCIES:
+            raise ApiError(400, "err.currency")
+        prefs["currency"] = body["currency"]
     if "language" in body:
         if body["language"] not in LANGUAGES:
             raise ApiError(400, "err.language")

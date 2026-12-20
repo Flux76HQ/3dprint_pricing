@@ -78,11 +78,22 @@ class InvoiceError(Exception):
 
 # --- values -------------------------------------------------------------------------------------------------------
 
-def money(value, lang: str) -> str:
+SYMBOLS = {"EUR": "€", "USD": "$", "GBP": "£"}       # the rest is written as its code (CHF 12.00): any font has it and nobody mistakes kr for kr
+
+
+def _money(value, lang: str, currency: str = "EUR") -> str:
     text = f"{Decimal(value).quantize(CENT, rounding=ROUND_HALF_UP):,.2f}"
     if lang == "nl":
         text = text.replace(",", "\0").replace(".", ",").replace("\0", ".")
-    return f"€ {text}"
+    return f"{SYMBOLS.get(currency, currency)} {text}"
+
+
+money = _money
+
+
+def currency_of(business: dict) -> str:
+    """The currency amounts are written in (the business's, put on `business` by the caller); EUR when it says none."""
+    return business.get("currency") or "EUR"
 
 
 def day(value) -> str:
@@ -108,7 +119,7 @@ def vat_label(pct: str, lang: str) -> str:
 
 def epc_payload(business: dict, order: dict, amount) -> "str | None":
     """The text of a SEPA payment QR code (EPC069-12): banking apps read it and fill in the transfer. None without a usable IBAN and name."""
-    if business.get("invoice_qr", True) is False:
+    if business.get("invoice_qr", True) is False or currency_of(business) != "EUR":      # SEPA is euros only
         return None
     iban = re.sub(r"\s+", "", str(business.get("iban") or "")).upper()
     name = " ".join(str(business.get("name") or "").split())[:70]
@@ -165,6 +176,8 @@ def build_mapping(order: dict, totals: dict, business: dict, lang: str) -> dict:
                                                     "vat_id", "iban", "bic", "note")}
     due = order["invoice_date"] + timedelta(days=_payment_days(business)) if order["invoice_date"] else None
     place = " ".join(x for x in (order["postal_code"], order["city"]) if x)
+    cur = currency_of(business)
+    money = lambda value, lang: _money(value, lang, cur)       # noqa: E731
     amount = money(totals["total"], lang)
     pay = translate(lang, "invoice.pay", amount=amount, due=day(due), number=order["invoice_number"] or "")
     vats = [row for row in totals["vat"] if Decimal(row["pct"]) > 0]
@@ -193,7 +206,8 @@ def invoiced(lines: list) -> list:
     return [(i, line) for i, line in enumerate(lines) if not line.get("packaging")]
 
 
-def line_mappings(lines: list, totals: dict, lang: str) -> list:
+def line_mappings(lines: list, totals: dict, lang: str, currency: str = "EUR") -> list:
+    money = lambda value, lang: _money(value, lang, currency)       # noqa: E731
     return [{"regel.nr": str(n), "regel.omschrijving": line["description"], "regel.aantal": str(line["quantity"]),
              "regel.prijs": money(line["unit_price"], lang), "regel.btw": f"{format(Decimal(line['vat_pct']).normalize(), 'f')}%",
              "regel.bedrag_excl": money(totals["line_net"][i], lang), "regel.bedrag_incl": money(totals["line_totals"][i], lang),
@@ -531,7 +545,7 @@ def _draw_first_page(canvas, size, *, mapping, lang, logo, shift, with_company):
         y += 16.0
 
 
-def _story(order, lines, totals, mapping, rows, lang, width, images):
+def _story(order, lines, totals, mapping, rows, lang, width, images, currency="EUR"):
     regular, bold = _fonts()
     t = lambda key, **kw: translate(lang, key, **kw)       # noqa: E731
     base = ParagraphStyle("base", fontName=regular, fontSize=10, leading=14)
@@ -577,7 +591,7 @@ def _story(order, lines, totals, mapping, rows, lang, width, images):
     sums = []
     if vats:
         sums.append((t("invoice.total_excl"), mapping["totaal_excl"], False))
-        sums += [(vat_label(r["pct"], lang), money(r["vat"], lang), False) for r in vats]
+        sums += [(vat_label(r["pct"], lang), _money(r["vat"], lang, currency), False) for r in vats]
     sums.append((t("invoice.total") if vats else t("invoice.total_plain"), mapping["totaal"], True))
     # the labels end where the amount column of the lines ends, the amounts where the incl. column ends
     box = Table([["", _p(label, right_bold if strong else right), _p(value, right_bold if strong else right)] for label, value, strong in sums],
@@ -614,7 +628,7 @@ def render_pdf(order, lines, totals, mapping, rows, business, lang, template: "d
     doc.addPageTemplates([
         PageTemplate("first", [first], onPage=lambda c, d: _draw_first_page(c, size, mapping=mapping, lang=lang, logo=logo, shift=shift, with_company=template is None)),
         PageTemplate("later", [later])])
-    doc.build([NextPageTemplate("later"), *_story(order, lines, totals, mapping, rows, lang, width, images)])
+    doc.build([NextPageTemplate("later"), *_story(order, lines, totals, mapping, rows, lang, width, images, currency_of(business))])
     if not template:
         return buffer.getvalue()
     writer = PdfWriter()
@@ -633,7 +647,7 @@ def render_invoice(order: dict, lines: list, totals: dict, business: dict, templ
     """(file content, mimetype, extension)."""
     lang = invoice_language(business)
     mapping = build_mapping(order, totals, business, lang)
-    rows = line_mappings(lines, totals, lang)
+    rows = line_mappings(lines, totals, lang, currency_of(business))
     images = images_for(order, totals, business, logo)
     # Optional lines (accessories) are listed apart: the built-in layout puts a heading above them; in a Word template, whose one row is
     # repeated for every line, each of them says "optioneel" itself (and `{{regel.optioneel}}` is there for a template that wants its own place).

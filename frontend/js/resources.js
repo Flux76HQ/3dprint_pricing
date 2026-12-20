@@ -10,7 +10,7 @@ import { livePanel, serialField } from './haspelsync.js';
 import { bambuBar, cloudSignedIn } from './bambu-cloud.js';
 import { spoolmanBar } from './spoolman.js';
 import { colourLabel, filledText, rowFor, spoolmanDbCatalogue } from './spoolmandb.js';
-import { askChoice, confirmDialog, enhanceDialog, eur, field, fmt, h, icon, spoolName, toast } from './ui.js';
+import { askChoice, confirmDialog, enhanceDialog, money, field, fmt, h, icon, spoolName, toast } from './ui.js';
 
 // Declarative config for the three inventory/rate screens. Money and quantities are
 // sent as typed; the server validates and is the only place that decides what is valid.
@@ -32,13 +32,13 @@ function catalogue(id, path, text) {
       { key: 'notes', label: t('common.notes'), type: 'textarea' },
     ],
     card(item) {
-      return { title: item.name, subtitle: item.notes || null, stats: [[t(UNIT_PRICE[item.unit] || UNIT_PRICE.stuks), eur(item.price)]] };
+      return { title: item.name, subtitle: item.notes || null, stats: [[t(UNIT_PRICE[item.unit] || UNIT_PRICE.stuks), money(item.price)]] };
     },
     search: (item) => [item.name, item.notes],
     sorts: [byName(), { key: 'price', label: t('sort.price'), value: (item) => Number(item.price) }, { key: 'unit', label: text.unit, value: (item) => unitName(item.unit) }],
     columns: [nameColumn(),
       { label: text.unit, sort: 'unit', cell: (item) => unitName(item.unit) },
-      { label: text.price, sort: 'price', cls: 'num strong', cell: (item) => eur(item.price) }],
+      { label: text.price, sort: 'price', cls: 'num strong', cell: (item) => money(item.price) }],
   };
 }
 
@@ -110,8 +110,8 @@ function resources() {
       return {
         icon: spoolIcon(colourOf(item), 34),
         title: spoolName(item, ' · '), badge: item.spoolman_id ? t('spoolman.badge') : (item.bambu_id ? t('bambu.badge') : null),
-        subtitle: [item.material, t('filament.per_roll_price', { price: eur(item.price) })].filter(Boolean).join(' · '),
-        stats: [[t('filament.per_kg'), eur(perKg(item))], [t('filament.left'), `${fmt(item.remaining_g, 0)} g`], [t('filament.diameter_short'), `${fmt(item.diameter_mm)} mm`],
+        subtitle: [item.material, t('filament.per_roll_price', { price: money(item.price) })].filter(Boolean).join(' · '),
+        stats: [[t('filament.per_kg'), money(perKg(item))], [t('filament.left'), `${fmt(item.remaining_g, 0)} g`], [t('filament.diameter_short'), `${fmt(item.diameter_mm)} mm`],
           ...(item.print_temp_c != null ? [[t('filament.print_temp_short'), `${item.print_temp_c} °C`]] : []),
           ...(item.bed_temp_c != null ? [[t('filament.bed_temp_short'), `${item.bed_temp_c} °C`]] : [])],
         extra: meter(item),
@@ -146,8 +146,8 @@ function resources() {
       { label: t('sort.material'), sort: 'material', cell: (item) => item.material || '—' },
       { label: t('group.title'), sort: 'group', wide: true, cell: (item) => item.group_name || '—' },
       { label: t('sort.left'), sort: 'left', cls: 'meter-cell', cell: (item) => h('div', { class: 'cell-meter' }, h('span', { class: 'num' }, `${fmt(item.remaining_g, 0)} g`), meter(item)) },
-      { label: t('sort.per_kg'), sort: 'per_kg', cls: 'num', cell: (item) => eur(perKg(item)) },
-      { label: t('filament.roll_price'), cls: 'num', wide: true, cell: (item) => eur(item.price) },
+      { label: t('sort.per_kg'), sort: 'per_kg', cls: 'num', cell: (item) => money(perKg(item)) },
+      { label: t('filament.roll_price'), cls: 'num', wide: true, cell: (item) => money(item.price) },
       { label: t('filament.barcode'), cls: 'nowrap', wide: true, cell: (item) => item.barcode || '—' }],
     // A roll typed in here can be duplicated: the roll form, filled in with this roll, makes one or more new ones.
     // A roll from Spoolman is Spoolman's to change (the server refuses it), and a new one is made there: all that is left here is the low-stock alert.
@@ -176,11 +176,11 @@ function resources() {
     // An item can have a picture (a photo of the box or bag, or its logo): shown in the tile and the list, chosen in the form.
     image: '/api/packaging-images',
     card(item) {
-      return { icon: thumb(this.image, item), title: item.name, subtitle: item.notes || null, stats: [[t('packaging.per_piece'), eur(item.price)]] };
+      return { icon: thumb(this.image, item), title: item.name, subtitle: item.notes || null, stats: [[t('packaging.per_piece'), money(item.price)]] };
     },
     search: (item) => [item.name, item.notes],
     sorts: [byName(), { key: 'price', label: t('sort.price'), value: (item) => Number(item.price) }],
-    columns: [nameColumn(() => null, (item) => thumb('/api/packaging-images', item)), { label: t('packaging.per_piece'), sort: 'price', cls: 'num strong', cell: (item) => eur(item.price) }],
+    columns: [nameColumn(() => null, (item) => thumb('/api/packaging-images', item)), { label: t('packaging.per_piece'), sort: 'price', cls: 'num strong', cell: (item) => money(item.price) }],
   },
   onderdelen: catalogue('parts', '/api/parts', {
     title: t('parts.title'), empty: t('parts.empty'), intro: t('parts.intro'), name_ph: t('parts.name_ph'), unit: t('parts.unit'),
@@ -204,17 +204,17 @@ function resources() {
       const perHour = Number(item.purchase_price) / Number(item.lifetime_hours);
       return {
         title: item.name,
-        subtitle: t('printers.subtitle', { price: eur(item.purchase_price), hours: fmt(item.lifetime_hours, 0) }),
-        stats: [[t('printers.depreciation'), t('printers.per_hour', { price: eur(perHour) })], [t('printers.power_short'), `${fmt(item.power_kw, 3)} kW`]],
+        subtitle: t('printers.subtitle', { price: money(item.purchase_price), hours: fmt(item.lifetime_hours, 0) }),
+        stats: [[t('printers.depreciation'), t('printers.per_hour', { price: money(perHour) })], [t('printers.power_short'), `${fmt(item.power_kw, 3)} kW`]],
       };
     },
     search: (item) => [item.name, item.notes],
     sorts: [byName(), { key: 'price', label: t('printers.purchase_price'), value: (item) => Number(item.purchase_price) },
       { key: 'per_hour', label: t('printers.depreciation'), value: (item) => Number(item.purchase_price) / Number(item.lifetime_hours) }],
     columns: [nameColumn(),
-      { label: t('printers.purchase_price'), sort: 'price', cls: 'num', cell: (item) => eur(item.purchase_price) },
+      { label: t('printers.purchase_price'), sort: 'price', cls: 'num', cell: (item) => money(item.purchase_price) },
       { label: t('printers.lifetime'), cls: 'num', wide: true, cell: (item) => fmt(item.lifetime_hours, 0) },
-      { label: t('printers.depreciation'), sort: 'per_hour', cls: 'num strong', cell: (item) => t('printers.per_hour', { price: eur(Number(item.purchase_price) / Number(item.lifetime_hours)) }) },
+      { label: t('printers.depreciation'), sort: 'per_hour', cls: 'num strong', cell: (item) => t('printers.per_hour', { price: money(Number(item.purchase_price) / Number(item.lifetime_hours)) }) },
       { label: t('printers.power_short'), cls: 'num', wide: true, cell: (item) => `${fmt(item.power_kw, 3)} kW` }],
   },
   energie: {
@@ -228,13 +228,13 @@ function resources() {
     card(item) {
       return {
         title: item.name, badge: item.is_default ? t('energy.default') : null,
-        stats: [[t('energy.price_short'), t('energy.per_kwh', { price: eur(item.price_per_kwh) })]],
+        stats: [[t('energy.price_short'), t('energy.per_kwh', { price: money(item.price_per_kwh) })]],
       };
     },
     search: (item) => [item.name],
     sorts: [byName(), { key: 'price', label: t('energy.price_short'), value: (item) => Number(item.price_per_kwh) }],
     columns: [nameColumn((item) => (item.is_default ? h('span', { class: 'badge' }, t('energy.default')) : null)),
-      { label: t('energy.price_short'), sort: 'price', cls: 'num strong', cell: (item) => t('energy.per_kwh', { price: eur(item.price_per_kwh) }) }],
+      { label: t('energy.price_short'), sort: 'price', cls: 'num strong', cell: (item) => t('energy.per_kwh', { price: money(item.price_per_kwh) }) }],
     actions(item, reload) {
       if (item.is_default) return [];
       return [{ icon: 'star', label: t('energy.make_default'), onclick: async () => {

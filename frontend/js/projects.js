@@ -8,7 +8,7 @@ import { listingCard } from './listing.js';
 import { LINK_ICONS, isLink, linkButton, linkChip, linkRow } from './links.js';
 import { listView } from './listview.js';
 import { setDirty } from './updates.js';
-import { ROUNDINGS, backLink, blurToggle, confirmDialog, eur, field, fill, fmt, foldHead, h, headAction, icon, numberInput, parseNum, spoolName, toast } from './ui.js';
+import { ROUNDINGS, backLink, blurToggle, confirmDialog, money, field, fill, fmt, foldHead, h, headAction, icon, numberInput, parseNum, spoolName, toast } from './ui.js';
 
 // [value sent to the server, label key]
 const UNITS = [['stuks', 'unit.pieces'], ['m', 'unit.meter'], ['g', 'unit.gram']];
@@ -83,22 +83,22 @@ export function projectListView(ctx) {
     columns: [
       { label: t('sort.name'), sort: 'name', cls: 'main', cell: (p) => h('div', { class: 'cell-main' }, cover(p),
         h('div', {}, h('a', { class: 'cell-title', href: href(p) }, p.name), h('div', { class: 'cell-sub muted' }, `#${p.number}`, badges(p)))) },
-      { label: t('calc.cost_price'), sort: 'cost', cls: 'num private', cell: (p) => eur(p.totals.cost_price) },
-      { label: t('calc.col_excl'), cls: 'num', wide: true, cell: (p) => (priced(p) ? eur(p.totals.sell_price) : '—') },
-      { label: t('calc.col_sell'), sort: 'sell', cls: 'num strong', cell: (p) => (priced(p) ? eur(sell(p)) : '—') },
-      { label: t('listing.column'), sort: 'sale', cls: 'num', cell: (p) => (p.for_sale ? (p.listing_price === null ? h('span', { class: 'badge' }, t('listing.badge')) : eur(p.listing_price)) : '—') },
+      { label: t('calc.cost_price'), sort: 'cost', cls: 'num private', cell: (p) => money(p.totals.cost_price) },
+      { label: t('calc.col_excl'), cls: 'num', wide: true, cell: (p) => (priced(p) ? money(p.totals.sell_price) : '—') },
+      { label: t('calc.col_sell'), sort: 'sell', cls: 'num strong', cell: (p) => (priced(p) ? money(sell(p)) : '—') },
+      { label: t('listing.column'), sort: 'sale', cls: 'num', cell: (p) => (p.for_sale ? (p.listing_price === null ? h('span', { class: 'badge' }, t('listing.badge')) : money(p.listing_price)) : '—') },
       { label: t('calc.links'), cls: 'nowrap', wide: true, cell: (p) => linkChips(p.links) || h('span', { class: 'muted' }, '—') },
       { label: t('sort.updated'), sort: 'updated', cls: 'nowrap', wide: true, cell: (p) => dateFmt(p.updated_at) }],
     tile: (p) => h('article', { class: 'glass card item link-card' },
       h('div', { class: 'item-head' }, cover(p),
         h('div', { class: 'grow' }, h('h3', {}, h('span', { class: 'badge' }, `#${p.number}`), ' ', h('a', { class: 'stretched', href: href(p) }, p.name), badges(p),
-          p.for_sale ? h('span', { class: 'badge' }, p.listing_price === null ? t('listing.badge') : t('listing.badge_price', { price: eur(p.listing_price) })) : null),
+          p.for_sale ? h('span', { class: 'badge' }, p.listing_price === null ? t('listing.badge') : t('listing.badge_price', { price: money(p.listing_price) })) : null),
           h('p', { class: 'muted' }, dateFmt(p.updated_at)))),
       h('dl', { class: 'stats' },
-        h('div', {}, h('dt', {}, t('calc.cost_price')), h('dd', { class: 'private' }, eur(p.totals.cost_price))),
+        h('div', {}, h('dt', {}, t('calc.cost_price')), h('dd', { class: 'private' }, money(p.totals.cost_price))),
         Number(p.vat_pct) > 0
-          ? h('div', {}, h('dt', {}, t('calc.sell_incl', { vat: fmt(p.vat_pct) })), h('dd', {}, eur(p.totals.sell_price_incl_vat)))
-          : (priced(p) ? h('div', {}, h('dt', {}, t('calc.sell')), h('dd', {}, eur(p.totals.sell_price))) : null)),
+          ? h('div', {}, h('dt', {}, t('calc.sell_incl', { vat: fmt(p.vat_pct) })), h('dd', {}, money(p.totals.sell_price_incl_vat)))
+          : (priced(p) ? h('div', {}, h('dt', {}, t('calc.sell')), h('dd', {}, money(p.totals.sell_price))) : null)),
       // The tile as a whole opens the model: its name is a link that covers it (`.stretched`), not the tile itself, because a link inside a link is not allowed. So the links of the model can be links here.
       p.links.length ? h('div', { class: 'tile-links' }, linkChips(p.links)) : null),
     empty: t('calc.none_yet'), noMatch: t('calc.no_match'),
@@ -236,7 +236,7 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
   function renderTotals() {
     if (!result) return;
     // Cost-side rows are marked private so the "hide costs" setting can blur them; selling price, VAT stay visible.
-    const row = (label, value, cls = '', priv = false) => [h('dt', { class: `${cls}${priv ? ' private' : ''}` }, label), h('dd', { class: `${cls}${priv ? ' private' : ''}` }, eur(value))];
+    const row = (label, value, cls = '', priv = false) => [h('dt', { class: `${cls}${priv ? ' private' : ''}` }, label), h('dd', { class: `${cls}${priv ? ' private' : ''}` }, money(value))];
     const cost = (label, value, cls = '') => row(label, value, cls, true);
     const s = result.subtotals;
     const hasMargin = Number(result.margin_amount) > 0 || result.rounding !== 'none';
@@ -254,7 +254,7 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
     for (const key of Object.keys(costEls)) {
       costEls[key].forEach((el, i) => {
         if (el && result[key][i]) {
-          el.textContent = eur(result[key][i].cost);
+          el.textContent = money(result[key][i].cost);
           if (result[key][i].hours_billed) el.title = t('calc.billed_as', { hours: fmt(result[key][i].hours_billed, 0) });
         }
       });
@@ -395,7 +395,7 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
     const { items, key, label } = catalogues[group];
     const known = (r) => (r[key] && items.some((p) => p.id === r[key]) ? r[key] : '');
     const rows = state.parts.map((r, i) => (r.group !== group ? null : h('div', { class: 'line parts pack' },
-      field(t(label), select([['', t('calc.manual')], ...items.map((p) => [p.id, `${p.name} · ${eur(p.price)}`])], known(r), (v) => {
+      field(t(label), select([['', t('calc.manual')], ...items.map((p) => [p.id, `${p.name} · ${money(p.price)}`])], known(r), (v) => {
         const p = items.find((x) => x.id === v);
         r[key] = v;
         if (p) { r.label = p.name; r.unit = p.unit || 'stuks'; r.unit_price = String(Number(p.price)); }
@@ -436,7 +436,7 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
       field(t('calc.energy'), textInput(r, 'label')),
       field(t('calc.hours'), numberInput(r.hours, bind(r, 'hours'), { 'data-hours': '1' })),
       field(t('calc.power_kw'), numberInput(r.kw, bind(r, 'kw'))),
-      field(t('calc.tariff'), select([['', t('calc.manual')], ...tariffs.map((t) => [t.id, `${t.name} · ${eur(t.price_per_kwh)}`])], r.tariff_id, (v) => {
+      field(t('calc.tariff'), select([['', t('calc.manual')], ...tariffs.map((t) => [t.id, `${t.name} · ${money(t.price_per_kwh)}`])], r.tariff_id, (v) => {
         r.tariff_id = v;
         const t = tariffs.find((x) => x.id === v);
         if (t) r.price_per_kwh = String(Number(t.price_per_kwh));

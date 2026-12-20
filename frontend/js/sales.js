@@ -1,6 +1,6 @@
 import { api } from './api.js';
 import { formatDate, t } from './i18n.js';
-import { eur, fill, fmt, h, switchRow, toast } from './ui.js';
+import { money, fill, fmt, h, switchRow, toast } from './ui.js';
 
 // What the orders earned: revenue (excl. VAT), cost and the margin that is left, over a week, a month or a year. The figures are the server's
 // (`reports.py`); this page only draws them: the totals of now, a chart of the chosen period and the orders behind it.
@@ -31,7 +31,7 @@ function chart(data) {
     stack.style.height = `${share}%`;
     const revenue = Number(b.revenue);
     if (revenue > 0) { cost.style.height = `${Math.min(Number(b.cost) / revenue, 1) * 100}%`; margin.style.height = `${Math.max(1 - Number(b.cost) / revenue, 0) * 100}%`; }
-    return h('li', { class: 'bar', title: `${data.period === 'year' ? day(b.date, { month: 'long' }) : day(b.date, { day: 'numeric', month: 'short' })}: ${t('sales.revenue')} ${eur(b.revenue)} · ${t('sales.cost')} ${eur(b.cost)} · ${t('sales.margin')} ${eur(b.margin)}` },
+    return h('li', { class: 'bar', title: `${data.period === 'year' ? day(b.date, { month: 'long' }) : day(b.date, { day: 'numeric', month: 'short' })}: ${t('sales.revenue')} ${money(b.revenue)} · ${t('sales.cost')} ${money(b.cost)} · ${t('sales.margin')} ${money(b.margin)}` },
       h('span', { class: 'bar-area' }, stack), h('span', { class: 'bar-label muted' }, label(b)));
   });
   return h('div', { class: 'glass card stack' },
@@ -42,7 +42,7 @@ function chart(data) {
 
 function ordersTable(data) {
   const totals = data.totals;
-  const num = (v, cls = '') => h('td', { class: `num ${cls}`.trim() }, eur(v));
+  const num = (v, cls = '') => h('td', { class: `num ${cls}`.trim() }, money(v));
   return h('div', { class: 'table-wrap glass card' }, h('table', { class: 'data-table sales-table' },
     h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, t('sales.order')), h('th', { scope: 'col', class: 'wide' }, t('sales.date')), h('th', { scope: 'col', class: 'num' }, t('sales.revenue')),
       h('th', { scope: 'col', class: 'num' }, t('sales.cost')), h('th', { scope: 'col', class: 'num' }, t('sales.margin')))),
@@ -75,8 +75,8 @@ export function salesView() {
 
   function draw(data) {
     const nowCard = (p) => h('div', { class: 'glass card stack' }, h('h3', {}, t(NOW_KEYS[p])),
-      h('p', { class: 'big' }, eur(data.now[p].margin)),
-      h('dl', { class: 'stats' }, stat(t('sales.revenue'), eur(data.now[p].revenue)), stat(t('sales.cost'), eur(data.now[p].cost)), stat(t('sales.orders'), String(data.now[p].orders))));
+      h('p', { class: 'big' }, money(data.now[p].margin)),
+      h('dl', { class: 'stats' }, stat(t('sales.revenue'), money(data.now[p].revenue)), stat(t('sales.cost'), money(data.now[p].cost)), stat(t('sales.orders'), String(data.now[p].orders))));
     const totals = data.totals;
     fill(body,
       h('div', { class: 'cards sales-now' }, PERIODS.map(nowCard)),
@@ -88,7 +88,7 @@ export function salesView() {
             h('button', { class: 'btn tool', type: 'button', disabled: state.offset === 0, onclick: () => { state.offset = 0; load(); } }, t('sales.today')),
             h('button', { class: 'btn tool', type: 'button', title: t('sales.next'), 'aria-label': t('sales.next'), onclick: () => { state.offset += 1; load(); } }, '›'))),
         h('h2', {}, windowLabel(data)),
-        h('dl', { class: 'stats' }, stat(t('sales.revenue'), eur(totals.revenue)), stat(t('sales.cost'), eur(totals.cost)), stat(t('sales.margin'), eur(totals.margin), 'strong'),
+        h('dl', { class: 'stats' }, stat(t('sales.revenue'), money(totals.revenue)), stat(t('sales.cost'), money(totals.cost)), stat(t('sales.margin'), money(totals.margin), 'strong'),
           stat(t('sales.margin_pct'), pct(totals.margin_pct)), stat(t('sales.orders'), String(totals.orders))),
         totals.unknown_cost_lines ? h('p', { class: 'hint' }, t('sales.unknown_cost', { n: totals.unknown_cost_lines })) : null,
         switchRow(t('sales.include_open'), t('sales.include_open_hint'), state.include_open, (on) => { state.include_open = on; load(); })),

@@ -6,7 +6,7 @@ import { colourOf, spoolIcon } from './filament-ui.js';
 import { listView } from './listview.js';
 import { openLightbox } from './lightbox.js';
 import { setDirty } from './updates.js';
-import { ROUNDINGS, backLink, confirmDialog, dropZone, enhanceDialog, eur, field, fill, fmt, h, headAction, icon, numberInput, parseNum, saveBlob, spoolName, toast } from './ui.js';
+import { ROUNDINGS, backLink, confirmDialog, dropZone, enhanceDialog, money, field, fill, fmt, h, headAction, icon, numberInput, parseNum, saveBlob, spoolName, toast } from './ui.js';
 
 // The stages of an order, in order. The words come from the language files.
 export const STATUSES = ['nieuw', 'in_behandeling', 'verwerkt', 'verstuurd', 'afgehandeld', 'geannuleerd'];
@@ -79,7 +79,7 @@ export function orderListView({ customer = '' } = {}) {
       { label: t('orders.lines'), cls: 'num', wide: true, cell: (o) => String(o.line_count) },
       { label: t('orders.delivery'), sort: 'delivery', cls: 'nowrap', wide: true, cell: (o) => (o.delivery_date ? dateFmt(o.delivery_date) : '—') },
       { label: t('orders.invoice'), wide: true, cell: (o) => o.invoice_number || '—' },
-      { label: t('orders.total'), sort: 'total', cls: 'num strong', cell: (o) => eur(o.total) }],
+      { label: t('orders.total'), sort: 'total', cls: 'num strong', cell: (o) => money(o.total) }],
     tile: (o) => h('article', { class: 'glass card item' },
       h('div', { class: 'item-head' },
         h('div', {}, h('h3', {}, h('a', { href: href(o) }, titleOf(o))),
@@ -88,7 +88,7 @@ export function orderListView({ customer = '' } = {}) {
         statusSelect(o)),
       filamentFlag(o),
       h('dl', { class: 'stats' },
-        stat(t('orders.total'), eur(o.total)), stat(t('orders.lines'), String(o.line_count)),
+        stat(t('orders.total'), money(o.total)), stat(t('orders.lines'), String(o.line_count)),
         o.delivery_date ? stat(t('orders.delivery'), dateFmt(o.delivery_date)) : null,
         o.invoice_number ? stat(t('orders.invoice'), o.invoice_number) : null)),
     empty: `${t('orders.none_yet')} ${t('common.add_first')}`, noMatch: t('orders.no_match'),
@@ -278,13 +278,13 @@ function buildEditor(order, navigate, ctx) {
 
   function renderTotals() {
     if (!result) return;
-    const row = (label, value, cls = '') => [h('dt', { class: cls }, label), h('dd', { class: cls }, eur(value))];
+    const row = (label, value, cls = '') => [h('dt', { class: cls }, label), h('dd', { class: cls }, money(value))];
     const vatRows = result.vat.filter((r) => Number(r.vat) > 0);
     totals.replaceChildren(
       ...(vatRows.length ? [...row(t('orders.total_excl'), result.total_excl), ...vatRows.flatMap((r) => row(t('orders.vat_row', { pct: r.pct }), r.vat))] : []),
       ...row(vatRows.length ? t('orders.total_incl') : t('orders.total'), result.total, 'grand'));
-    lineTotals.forEach((el, i) => { if (el && result.line_totals[i] != null) el.textContent = eur(result.line_totals[i]); });
-    lineUnits.forEach((el, i) => { if (el && result.priced_lines[i]) el.textContent = eur(result.priced_lines[i].unit_price); });
+    lineTotals.forEach((el, i) => { if (el && result.line_totals[i] != null) el.textContent = money(result.line_totals[i]); });
+    lineUnits.forEach((el, i) => { if (el && result.priced_lines[i]) el.textContent = money(result.priced_lines[i].unit_price); });
     marginHints.forEach((el, i) => {                                 // rounding can lift the margin above the one typed
       const effective = result.priced_lines[i]?.margin_pct_effective;
       const lifted = el && effective != null && Number(effective) > parseNum(state.lines[i].margin_pct) + 0.004;
@@ -312,7 +312,7 @@ function buildEditor(order, navigate, ctx) {
       const unit = h('output', { class: 'cost' }, '—');
       const hint = h('p', { class: 'hint private', role: 'status', hidden: true });
       const fromModel = l.base_price != null;                           // starts from the model's selling price; its margin is an extra on top
-      const modelPrice = fromModel ? h('p', { class: 'hint' }, t('orders.model_price', { price: eur(l.base_price) })) : null;
+      const modelPrice = fromModel ? h('p', { class: 'hint' }, t('orders.model_price', { price: money(l.base_price) })) : null;
       if (calculated) { lineUnits[i] = unit; marginHints[i] = hint; }
       const optional = l.packaging ? h('p', { class: 'hint' }, t('orders.packaging_line'))                       // packaging is never on the invoice, so it is not optional either
         : h('label', { class: 'check' },
@@ -386,14 +386,14 @@ function buildEditor(order, navigate, ctx) {
         if (Number(l.cost_price) === Number(fresh.cost_price) && Number(l.base_price) === Number(fresh.base_price) && (l.price_rounding || 'none') === fresh.price_rounding) { toast(t('orders.sync_current')); return; }
         Object.assign(l, { cost_price: fresh.cost_price, base_price: fresh.base_price, price_rounding: fresh.price_rounding });
         touch(); drawLines();
-        toast(t('orders.sync_done_model', { price: eur(fresh.base_price) }));
+        toast(t('orders.sync_done_model', { price: money(fresh.base_price) }));
         return;
       }
       if (l.cost_price != null && Number(l.cost_price) === Number(fresh.cost_price)) { toast(t('orders.sync_current')); return; }
       l.cost_price = fresh.cost_price;
       if (!String(l.margin_pct ?? '').trim()) l.margin_pct = margin;
       touch(); drawLines();
-      toast(t('orders.sync_done', { cost: eur(fresh.cost_price) }));
+      toast(t('orders.sync_done', { cost: money(fresh.cost_price) }));
     } catch (e) { toast(e.message, 'error'); } finally { button.disabled = false; }
   }
 
@@ -427,7 +427,7 @@ function buildEditor(order, navigate, ctx) {
         added.set(a.id, (added.get(a.id) || 0) + 1);
         touch(); drawLines(); draw();
       } }, h('span', { class: 'grow' }, a.name), added.has(a.id) ? h('span', { class: 'muted' }, `+${added.get(a.id)}`) : null,
-      h('strong', {}, `${eur(a.price)}${per(a)}`)))) : [h('li', { class: 'muted' }, items.length ? t(c.noMatch) : t(c.none))]));
+      h('strong', {}, `${money(a.price)}${per(a)}`)))) : [h('li', { class: 'muted' }, items.length ? t(c.noMatch) : t(c.none))]));
     };
     search.addEventListener('input', draw);
     const dialog = enhanceDialog(h('dialog', { class: 'glass sheet' },
@@ -468,7 +468,7 @@ function buildEditor(order, navigate, ctx) {
         touch(); drawLines(); draw();
       } }, ctx.aiImages && p.cover_image_id ? cover(p.cover_image_id) : null, h('span', { class: 'badge' }, `#${p.number}`), h('span', { class: 'grow' }, p.name),
       added.has(p.id) ? h('span', { class: 'muted' }, `+${added.get(p.id)}`) : null,
-      h('strong', {}, eur(p.totals.sell_price_incl_vat))))) : [h('li', { class: 'muted' }, projects.length ? t('orders.no_models_match') : t('orders.no_models'))]));
+      h('strong', {}, money(p.totals.sell_price_incl_vat))))) : [h('li', { class: 'muted' }, projects.length ? t('orders.no_models_match') : t('orders.no_models'))]));
     };
     search.addEventListener('input', draw);
     const dialog = enhanceDialog(h('dialog', { class: 'glass sheet' },

@@ -1,5 +1,5 @@
 import { BUILD } from './build.js';
-import { getLocale, t } from './i18n.js';
+import { getCurrency, getLocale, t } from './i18n.js';
 import { BRANDS } from './brands.js';
 import { MDI } from './mdi.js';
 
@@ -162,6 +162,8 @@ export function connectionBadge() {
   return { el, set };
 }
 
+export const money = (value) => new Intl.NumberFormat(getLocale(), { style: 'currency', currency: getCurrency() }).format(Number(value) || 0);
+// Always euros: what a provider that bills in euros charged (the image model's cost), whatever the business's currency is.
 export const eur = (value) => new Intl.NumberFormat(getLocale(), { style: 'currency', currency: 'EUR' }).format(Number(value) || 0);
 
 export function fmt(value, digits = 2) {
