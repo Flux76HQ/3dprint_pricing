@@ -5,6 +5,7 @@ import { orderEditorView, orderListView } from './orders.js';
 import { projectEditorView, projectListView } from './projects.js';
 import { resourceView } from './resources.js';
 import { salesView } from './sales.js';
+import { stockOverviewView } from './stock-overview.js';
 import { ACCENTS, settingsMenu, settingsSection, settingsView } from './settings.js';
 import { initRelease, redrawRelease, releaseAvailable, stopRelease } from './release.js';
 import { initUpdates, setDirty } from './updates.js';
@@ -22,6 +23,7 @@ const NAV = [
   ['berekeningen', 'nav.calculations', 'calculator-variant'],
   ['bestellingen', 'nav.orders', 'clipboard-text'],
   ['klanten', 'nav.customers', 'account-group'],
+  ['voorraad', 'nav.stock', 'package-variant'],
   ['filament', 'nav.filament', 'printer-3d-nozzle'],
   ['verpakking', 'nav.packaging', 'package-variant-closed'],
   ['onderdelen', 'nav.parts', 'chip'],
@@ -33,7 +35,7 @@ const NAV = [
 // The sidebar shows them in groups, by what they are for: [label key, routes]. Settings stand apart, at the bottom.
 const NAV_GROUPS = [
   ['nav.group_sales', ['berekeningen', 'bestellingen', 'klanten', 'omzet']],
-  ['nav.group_stock', ['filament', 'verpakking', 'onderdelen']],
+  ['nav.group_stock', ['voorraad', 'filament', 'verpakking', 'onderdelen']],
   ['nav.group_production', ['printers', 'energie']],
 ];
 // On compact widths the bottom bar holds five destinations: the first four, then "Meer",
@@ -115,6 +117,7 @@ function pageContent({ page, id, extra }) {
       if (id) return customerEditorView(id === 'nieuw' ? null : id, navigate);
       return customerListView();
     case 'omzet': return salesView();
+    case 'voorraad': return stockOverviewView();
     case 'filament': case 'verpakking': case 'printers': case 'energie': return resourceView(page, id);
     case 'onderdelen': return resourceView(id === 'accessoires' ? 'accessoires' : 'onderdelen', id);
     case 'meer':

@@ -241,6 +241,8 @@
  "err.serial": "{label}: use only letters and digits (6 to 32 characters), like the printer's serial number, or leave it empty.",
  "err.server": "Something went wrong on the server.",
  "err.source_url": "The source link must start with http:// or https://.",
+ "err.stock_delta": "Stock cannot be changed by that amount.",
+ "err.stock_negative": "The stock cannot go below zero: there are fewer than that on the shelf.",
  "err.theme": "Invalid theme.",
  "err.too_large": "The file is larger than {mb} MB.",
  "err.too_long": "{label} is too long (at most {max} characters).",

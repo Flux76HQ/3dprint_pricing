@@ -11,7 +11,7 @@ from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 
 from flask import Blueprint, Response, g, jsonify, request
 
-from . import calc, customers, invoice_docs, invoice_logo, invoice_numbers, invoice_template, labels, preferences, reservations, webhooks
+from . import calc, customers, invoice_docs, invoice_logo, invoice_numbers, invoice_template, labels, preferences, reservations, stock_items, webhooks
 from .api import _serialise, boolean, number, text
 from .db import id_list, next_number
 from .http import ApiError, json_body, login_required, pool
@@ -139,9 +139,24 @@ def _line(raw, n: int, rounding: str = "none") -> dict:
         unit_price = _money(number("f.unit_price")(raw.get("unit_price")))
     optional = boolean("f.optional")(raw["optional"]) if "optional" in raw else False
     packaging = boolean("f.packaging")(raw["packaging"]) if "packaging" in raw else False          # packaging material: in the total, never on the invoice
-    return {"project_id": project_id, "project_number": None, "optional": optional, "packaging": packaging, "description": text("f.description", max_len=200)(raw.get("description")),
+    stock_kind, stock_item_id = _stock_link(raw, n)
+    return {"project_id": project_id, "project_number": None, "optional": optional, "packaging": packaging, "stock_kind": stock_kind, "stock_item_id": stock_item_id, "description": text("f.description", max_len=200)(raw.get("description")),
             "quantity": int(quantity), "unit_price": unit_price, "vat_pct": vat_pct, "cost_price": cost_price, "margin_pct": margin_pct,
             "margin_pct_effective": effective, "base_price": base_price, "price_rounding": line_rounding}
+
+
+def _stock_link(raw: dict, n: int) -> tuple:
+    """The item of a price list a line is (`stock_kind` and `stock_item_id`), so saving the order takes it off the stock; ('', '') for a line that is none."""
+    kind, item = str(raw.get("stock_kind") or ""), str(raw.get("stock_item_id") or "")
+    if not kind and not item:
+        return "", ""
+    try:
+        item = str(uuid.UUID(item))
+    except ValueError:
+        raise ApiError(400, "err.order_line", n=n) from None
+    if kind not in stock_items.TABLES:
+        raise ApiError(400, "err.order_line", n=n)
+    return kind, item
 
 
 def _rounding(value) -> str:
@@ -195,10 +210,11 @@ def _write_lines(conn, order_id, lines: list) -> None:
         project_id = line["project_id"] if line["project_id"] in known else None   # a calculation that is gone is let go
         conn.execute(
             "INSERT INTO order_lines (order_id, position, project_id, project_number, description, quantity, unit_price, vat_pct, "
-            "cost_price, margin_pct, optional, packaging, base_price, price_rounding) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            "cost_price, margin_pct, optional, packaging, base_price, price_rounding, stock_kind, stock_item_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
             (order_id, position, project_id, known.get(project_id) if project_id else line.get("project_number"),
              line["description"], line["quantity"], line["unit_price"], line["vat_pct"], line.get("cost_price"), line.get("margin_pct"),
-             line["optional"], line["packaging"], line.get("base_price"), line.get("price_rounding")))
+             line["optional"], line["packaging"], line.get("base_price"), line.get("price_rounding"),
+             line.get("stock_kind", ""), line.get("stock_item_id", "")))
 
 
 def _lines_of(conn, order_ids: list, columns: str = "*") -> dict:
@@ -412,6 +428,7 @@ def create_order():
                              (next_number(conn, "order"), *(values[f] for f in ORDER_FIELDS), values["customer_id"])).fetchone()     # an invoice date only exists once there is an invoice
         _write_lines(conn, order["id"], values["lines"])
         order, lines = _fetch(conn, order["id"])
+        stock_items.reconcile(conn, order["id"], order["status"], lines)
         webhooks.emit(conn, "order.created", _event(order, lines))
         covers = _covers(conn, lines)
     return jsonify(_present(order, lines, covers)), 201
@@ -430,10 +447,11 @@ def duplicate_order(order_id):
         fields = ("number", *ORDER_FIELDS, "customer_id")
         order = conn.execute(f"INSERT INTO orders ({', '.join(fields)}) VALUES ({', '.join(['%s'] * len(fields))}) RETURNING *",
                              (next_number(conn, "order"), *(values[f] for f in ORDER_FIELDS), source["customer_id"])).fetchone()
-        conn.execute("INSERT INTO order_lines (order_id, position, project_id, project_number, description, quantity, unit_price, vat_pct, cost_price, margin_pct, optional, packaging, base_price, price_rounding) "
-                     "SELECT %s, position, project_id, project_number, description, quantity, unit_price, vat_pct, cost_price, margin_pct, optional, packaging, base_price, price_rounding "
+        conn.execute("INSERT INTO order_lines (order_id, position, project_id, project_number, description, quantity, unit_price, vat_pct, cost_price, margin_pct, optional, packaging, base_price, price_rounding, stock_kind, stock_item_id) "
+                     "SELECT %s, position, project_id, project_number, description, quantity, unit_price, vat_pct, cost_price, margin_pct, optional, packaging, base_price, price_rounding, stock_kind, stock_item_id "
                      "FROM order_lines WHERE order_id = %s ORDER BY position", (order["id"], order_id))
         order, lines = _fetch(conn, order["id"])
+        stock_items.reconcile(conn, order["id"], order["status"], lines)
         webhooks.emit(conn, "order.created", _event(order, lines))
         covers = _covers(conn, lines)
     return jsonify(_present(order, lines, covers)), 201
@@ -504,6 +522,7 @@ def update_order(order_id):
         conn.execute("DELETE FROM order_lines WHERE order_id = %s", (order_id,))
         _write_lines(conn, order_id, values["lines"])
         order, lines = _fetch(conn, order_id)
+        stock_items.reconcile(conn, order_id, order["status"], lines)
         webhooks.emit(conn, "order.updated", _event(order, lines))
         if order["status"] != current["status"]:                     # the status can also change with the rest of the order
             webhooks.emit(conn, "order.status_changed", {**_event(order, lines), "previous_status": current["status"]})
@@ -521,6 +540,9 @@ def set_status(order_id):
         if before is None:
             raise ApiError(404, "err.order_not_found")
         conn.execute("UPDATE orders SET status = %s, updated_at = now() WHERE id = %s", (status, order_id))
+        if (before["status"] == "geannuleerd") != (status == "geannuleerd"):        # cancelling gives the items back, un-cancelling takes them again
+            order, lines = _fetch(conn, order_id)
+            stock_items.reconcile(conn, order_id, status, lines)
         if before["status"] != status:                               # setting it to what it was is not a change to report
             order, lines = _fetch(conn, order_id)
             webhooks.emit(conn, "order.status_changed", {**_event(order, lines), "previous_status": before["status"]})
@@ -530,6 +552,7 @@ def set_status(order_id):
 @bp.delete("/<uuid:order_id>")
 def delete_order(order_id):
     with pool().connection() as conn:
+        stock_items.release(conn, order_id)                          # what the order took goes back to the shelf before the order is gone
         row = conn.execute("DELETE FROM orders WHERE id = %s RETURNING id, number, status, invoice_number, invoice_date", (order_id,)).fetchone()
         if row is None:
             raise ApiError(404, "err.order_not_found")

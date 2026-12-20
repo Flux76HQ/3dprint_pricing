@@ -241,6 +241,8 @@
  "err.serial": "{label}: gebruik alleen letters en cijfers (6 tot 32 tekens), zoals het serienummer van de printer, of laat het leeg.",
  "err.server": "Er ging iets mis op de server.",
  "err.source_url": "Bronlink moet beginnen met http:// of https://.",
+ "err.stock_delta": "De voorraad kan niet met dat aantal veranderen.",
+ "err.stock_negative": "De voorraad kan niet onder nul komen: zoveel ligt er niet op de plank.",
  "err.theme": "Ongeldig thema.",
  "err.too_large": "Het bestand is groter dan {mb} MB.",
  "err.too_long": "{label} is te lang (maximaal {max} tekens).",

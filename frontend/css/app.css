@@ -1136,7 +1136,7 @@ a.btn[aria-disabled="true"] { opacity: .45; pointer-events: none; }
 .data-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .data-table .strong { font-weight: 700; }
 /* The sales overview: figures of now, a chart of the period (cost at the bottom, margin on top: the height is the revenue) and the orders. */
-.sales .big { margin: 0; font-size: 1.8rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sales .big, .stock-overview .big { margin: 0; font-size: 1.8rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .sales .cards h3 { margin: 0; font-size: .8rem; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text-muted); }
 .sales-now { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
 .sales-nav { justify-content: space-between; align-items: center; }
@@ -1377,3 +1377,9 @@ input.mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .
 .colour-code-name { min-width: 0; overflow-wrap: anywhere; }
 .colour-asked { gap: 6px; align-items: center; margin-top: 4px; }
 .colour-asked .spool-icon { flex: none; }
+
+/* The stock of an item (packaging, part, accessory): a number that is shown and never typed, and the amount that is added to it. */
+.stock-row { display: flex; align-items: baseline; gap: 8px; }
+.stock-now { font-size: 1.6rem; font-variant-numeric: tabular-nums; }
+.stock-step { min-width: 3.2ch; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; }
+.stock-out { color: var(--danger); }
