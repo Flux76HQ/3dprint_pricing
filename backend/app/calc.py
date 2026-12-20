@@ -1,7 +1,7 @@
 """Cost calculation for one print job.
 
 Mirrors the owner's spreadsheet: filament + parts + charger + printer
-depreciation + energy = cost price. Money is `Decimal` and every line is rounded
+depreciation + energy = cost price (the packaging is not in it: it is added to the selling price afterwards). Money is `Decimal` and every line is rounded
 to whole cents (half up) *before* it is summed, so the lines on screen always add
 up to the total shown under them.
 """
@@ -129,11 +129,13 @@ def calculate(data: dict, margin_pct=0, vat_pct=0, rounding="none") -> dict:
     packaging_total = total([p for p in parts if p["group"] == "verpakking"])
     depreciation_total = total(depreciation)
     energy_total = total(energy)
-    cost_price = (filament_total + parts_total + charger_total + packaging_total
-                  + depreciation_total + energy_total)
+    # The packaging is no part of the cost price: the margin and the rounding go over filament, parts, accessories, printer and energy, which is
+    # the plain selling price (what the model is offered for, and what an order starts from). The packaging is added after that, at its cost, with VAT.
+    cost_price = filament_total + parts_total + charger_total + depreciation_total + energy_total
     price = price_from_cost(cost_price, margin, vat_rate, rounding)
     margin_amount, sell_price, vat_amount = price["margin_amount"], price["sell_price"], price["vat_amount"]
     effective_pct = price["margin_pct_effective"]
+    packaging_vat = _money(packaging_total * vat_rate / 100)
 
     def fmt(lines):
         return [{**line, "cost": str(line["cost"]),
@@ -164,4 +166,9 @@ def calculate(data: dict, margin_pct=0, vat_pct=0, rounding="none") -> dict:
         "vat_pct": str(vat_rate),
         "vat_amount": str(vat_amount),
         "sell_price_incl_vat": str(sell_price + vat_amount),
+        # with the packaging added at cost (no margin on it): what the model really sells for, as the editor shows it
+        "packaging_cost": str(_money(packaging_total)),
+        "sell_price_with_packaging": str(sell_price + packaging_total),
+        "vat_amount_with_packaging": str(vat_amount + packaging_vat),
+        "sell_price_incl_vat_with_packaging": str(sell_price + packaging_total + vat_amount + packaging_vat),
     }

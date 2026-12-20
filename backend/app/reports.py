@@ -27,7 +27,7 @@ NOW_PERIODS = ("week", "month", "quarter", "year")      # the cards above the ch
 MONTH_BUCKETS = ("quarter", "year", "months")            # a window cut up per month, the others per day
 MIN_MONTHS, MAX_MONTHS, DEFAULT_MONTHS = 2, 24, 3
 COUNTED = ("verstuurd", "afgehandeld")                # an order that is sent or done has earned its money
-NOT_YET = ("nieuw", "in_behandeling", "verwerkt")                        # counted only when asked for; a `geannuleerd` order is in neither list: it never earns anything
+NOT_YET = ("nieuw", "wacht_op_betaling", "in_behandeling", "verwerkt")                        # counted only when asked for; a `geannuleerd` order is in neither list: it never earns anything
 CENT = Decimal("0.01")
 MAX_OFFSET = 600                                       # how far back (or on) the period may be moved
 

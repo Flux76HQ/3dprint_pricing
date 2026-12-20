@@ -20,7 +20,7 @@ import subprocess
 import tempfile
 import zipfile
 from datetime import timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import quote
@@ -189,17 +189,59 @@ def build_mapping(order: dict, totals: dict, business: dict, lang: str) -> dict:
 
 def invoiced(lines: list) -> list:
     """[(index, line)] of the lines that are on the invoice, each with its place in `lines`, which is what `totals` is indexed by. Packaging material
-    is never on it: its price (and its VAT) is in the totals, but the line is not listed, here nor in what another application is shown."""
+    is never listed on it: its price (and its VAT) is in the totals, and `invoice_rows` puts it in the price of the lines that are listed."""
     return [(i, line) for i, line in enumerate(lines) if not line.get("packaging")]
 
 
+def _share_out(amount: Decimal, weights: list) -> list:
+    """`amount` in cents over the weights, in proportion, the cents that are left going to the largest remainders (the shares add up to `amount`)."""
+    total = sum(weights, Decimal(0))
+    exact = [amount * w / total if total else amount / len(weights) for w in weights]
+    shares = [e.quantize(Decimal("0.01"), rounding=ROUND_DOWN) for e in exact]
+    left = int(((amount - sum(shares, Decimal(0))) / Decimal("0.01")).to_integral_value())
+    for i in sorted(range(len(shares)), key=lambda i: (exact[i] - shares[i], -i), reverse=True)[:max(left, 0)]:
+        shares[i] += Decimal("0.01")
+    return shares
+
+
+def invoice_rows(lines: list, totals: dict) -> list:
+    """What the invoice (and what another application is shown) lists, one dict per listed line: `line`, its `index` in `lines`, and `unit_price`,
+    `total`, `net` and `vat` of the line **with the packaging folded into it**. Packaging material is never listed on its own (owner's rule), but the
+    customer pays for it, so what it costs goes into the price of the model: each VAT rate's packaging is shared over the listed lines of that rate
+    in proportion to their price (the lines that are not optional first: an accessory is no product to put the box on). The totals of the order, the
+    VAT rows and the amount to pay are those of `totals` and do not change; the lines now add up to them. Packaging with a VAT rate that no listed
+    line has stays out of the lines (it is only in the totals, as before). Where a line is folded the unit price is the total over the quantity,
+    to the cent."""
+    from .orders import compute_totals                       # orders imports this module
+    listed = invoiced(lines)
+    gross = {i: Decimal(totals["line_totals"][i]) for i, _ in listed}
+    extra = {i: Decimal(0) for i, _ in listed}
+    rate_of = lambda line: Decimal(line["vat_pct"]).quantize(Decimal("0.01"))               # noqa: E731
+    packaging: dict = {}
+    for i, line in enumerate(lines):
+        if line.get("packaging"):
+            packaging[rate_of(line)] = packaging.get(rate_of(line), Decimal(0)) + Decimal(totals["line_totals"][i])
+    for rate, amount in packaging.items():
+        same = [i for i, line in listed if rate_of(line) == rate]
+        targets = [i for i in same if not lines[i].get("optional")] or same
+        if targets and amount:
+            for i, share in zip(targets, _share_out(amount, [gross[i] for i in targets])):
+                extra[i] += share
+    from_cart = compute_totals([{"quantity": 1, "unit_price": gross[i] + extra[i], "vat_pct": line["vat_pct"]} for i, line in listed])
+    rows = []
+    for n, (i, line) in enumerate(listed):
+        unit = ((gross[i] + extra[i]) / line["quantity"]).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if extra[i] else Decimal(line["unit_price"])
+        rows.append({"index": i, "line": line, "unit_price": unit, "total": from_cart["line_totals"][n], "net": from_cart["line_net"][n], "vat": from_cart["line_vat"][n]})
+    return rows
+
+
 def line_mappings(lines: list, totals: dict, lang: str) -> list:
-    return [{"regel.nr": str(n), "regel.omschrijving": line["description"], "regel.aantal": str(line["quantity"]),
-             "regel.prijs": money(line["unit_price"], lang), "regel.btw": f"{format(Decimal(line['vat_pct']).normalize(), 'f')}%",
-             "regel.bedrag_excl": money(totals["line_net"][i], lang), "regel.bedrag_incl": money(totals["line_totals"][i], lang),
-             "regel.totaal": money(totals["line_totals"][i], lang),
-             "regel.optioneel": translate(lang, "invoice.optional") if line.get("optional") else ""}
-            for n, (i, line) in enumerate(invoiced(lines), 1)]
+    return [{"regel.nr": str(n), "regel.omschrijving": row["line"]["description"], "regel.aantal": str(row["line"]["quantity"]),
+             "regel.prijs": money(row["unit_price"], lang), "regel.btw": f"{format(Decimal(row['line']['vat_pct']).normalize(), 'f')}%",
+             "regel.bedrag_excl": money(row["net"], lang), "regel.bedrag_incl": money(row["total"], lang),
+             "regel.totaal": money(row["total"], lang),
+             "regel.optioneel": translate(lang, "invoice.optional") if row["line"].get("optional") else ""}
+            for n, row in enumerate(invoice_rows(lines, totals), 1)]
 
 
 def images_for(order: dict, totals: dict, business: dict, logo: "dict | None") -> dict:
