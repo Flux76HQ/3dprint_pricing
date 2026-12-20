@@ -20,6 +20,7 @@ from .i18n import L
 bp = Blueprint("orders", __name__, url_prefix="/api/orders")
 
 STATUSES = ("nieuw", "wacht_op_betaling", "in_behandeling", "verwerkt", "verstuurd", "afgehandeld", "geannuleerd")
+OPEN_STATUSES = reservations.OPEN          # the orders that are not printed and sent yet: what "all open orders" means, the same list that reserves filament
 MAX_LINES = 200
 CENT = Decimal("0.01")
 MIN_MARGIN = Decimal(-100)          # a line's margin may be negative: a discount (-100 % is free), e.g. for a customer who still gets a model's old price
@@ -660,6 +661,26 @@ def get_label(order_id):
     template, slot = _label_choice(shared)
     content = labels.render(order, shared.get("business") or {}, logo, template, slot)
     return Response(content, mimetype="application/pdf", headers={"Content-Disposition": f'attachment; filename="Label-{order["number"]}.pdf"'})
+
+
+@bp.get("/labels")
+def get_labels():
+    """The labels of all the open orders (or of the statuses in `?status=nieuw,verwerkt`) in one PDF, oldest order first: the same sheet and drawing as
+    the label of one order, but the labels fill the places of the sheet one after the other from `?slot=` (default 1) and a new page starts when the sheet is
+    full. `X-Label-Count` says how many labels there are, so the screen can move the place on. Like a single label it says what the orders say now and is
+    not kept. An order with a carrier's label gets its own label here too: the carrier's one is printed from the order, one at a time."""
+    raw = request.args.get("status", "").strip()
+    statuses = tuple(dict.fromkeys(part.strip() for part in raw.split(",") if part.strip())) if raw else OPEN_STATUSES
+    if any(status not in STATUSES for status in statuses):
+        raise ApiError(400, "err.order_status")
+    with pool().read() as conn:
+        orders = conn.execute(f"SELECT * FROM orders WHERE status IN ({', '.join(['%s'] * len(statuses))}) ORDER BY number", statuses).fetchall()
+        shared = preferences.shared(conn)
+        logo = invoice_logo.load(conn)
+    template, slot = _label_choice(shared)
+    content = labels.render_batch(orders, shared.get("business") or {}, logo, template, slot)
+    return Response(content, mimetype="application/pdf", headers={"Content-Disposition": f'attachment; filename="Labels-{date.today().isoformat()}.pdf"',
+                                                                     "X-Label-Count": str(len(orders))})
 
 
 # --- the carrier's label ------------------------------------------------------------------------------------------

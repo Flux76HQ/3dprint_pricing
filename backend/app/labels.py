@@ -2,9 +2,10 @@
 
 Two things are chosen, and both are a list that grows by one entry (never by a change of the code around it):
 
-* a **sheet** (`FORMATS`): the paper the labels are printed on and where each label sits on it. Today one, an A4 sheet of sticker paper with two
-  A5 labels; a sheet of four A6 labels, or a single A6, is one more `Sheet` here. The PDF is always a whole sheet with **one** label on it, in
-  the place the person picks (`slot`, counted from 1 in the order the sheet lists them), so a half-used sheet can go through the printer again.
+* a **sheet** (`FORMATS`): the paper the labels are printed on and where each label sits on it. A4 and Letter, each with 1, 2, 4, 6 or 8 labels (`_grid`);
+  another is one more `Sheet` here. The PDF of **one** order is a whole sheet with one label on it, in the place the person picks (`slot`, counted
+  from 1 in the order the sheet lists them), so a half-used sheet can go through the printer again. `render_batch` makes the labels of **several**
+  orders in one PDF: they fill the places one after another from the one the person picks, and a new page starts when the sheet is full.
 * a **layout** (`LAYOUTS`): what is drawn inside one label. A layout is a function that draws into the box it is given (`Box`, in points) and never
   knows which sheet it is on, so every layout works on every sheet, whatever the size of its labels.
 
@@ -23,8 +24,9 @@ A **label template** is a name for one such choice: `{id, name, format, layout, 
 (`preferences.SHARED`, so the backup, restoring one and the factory reset carry them without a table of their own), validated here
 (`validated_templates`, used by `api.validated_preferences`) and chosen on an order. The label says what the order says now: it is never kept.
 
-The names of sheets, places and layouts are texts of the server (`label.format_<id>`, `label.slot_<id>_<n>`, `label.layout_<id>`), looked up
-in the language of the request by `options`; `tests/test_labels.py` fails for an entry that has none.
+The names of sheets and layouts are texts of the server (`label.format_<id>`, `label.layout_<id>`), looked up in the language of the request by `options`;
+`tests/test_labels.py` fails for an entry that has none. A place is named by where it is (`label.slot_grid`: "Label 3 (row 2, column 1)") unless there is a text of
+its own (`label.slot_<id>_<n>`, as the A4 sheet with two A5 labels has: "Top", "Bottom").
 """
 import os
 import re
@@ -65,6 +67,7 @@ class Sheet:
     id: str
     page_mm: tuple
     slots: tuple
+    cols: int = 1               # how many labels sit next to one another (only to name a place: "row 2, column 1"); the slots say where they really are
 
 
 @dataclass(frozen=True)
@@ -76,8 +79,28 @@ class Box:
     height: float
 
 
+A4_MM, LETTER_MM = (210, 297), (215.9, 279.4)
+
+
+def _grid(sheet_id: str, page_mm: tuple, cols: int, rows: int) -> Sheet:
+    """A sheet cut into `cols` x `rows` equal labels, numbered from the top left, row by row. There is no margin or gap: the same as the A5 sheet of
+    before, and the layouts keep their own margin inside the label."""
+    width, height = page_mm[0] / cols, page_mm[1] / rows
+    slots = tuple((round(column * width, 2), round(row * height, 2), round(width, 2), round(height, 2)) for row in range(rows) for column in range(cols))
+    return Sheet(sheet_id, page_mm, slots, cols)
+
+
 FORMATS = {sheet.id: sheet for sheet in (
-    Sheet("a4_2xa5", (210, 297), ((0, 0, 210, 148.5), (0, 148.5, 210, 148.5))),      # A4, two A5 labels above one another
+    _grid("a4_1up", A4_MM, 1, 1),                                                     # A4, one label
+    Sheet("a4_2xa5", A4_MM, ((0, 0, 210, 148.5), (0, 148.5, 210, 148.5))),            # A4, two A5 labels above one another (the id of the first sheet there was)
+    _grid("a4_4up", A4_MM, 2, 2),                                                     # A4, four A6 labels
+    _grid("a4_6up", A4_MM, 2, 3),                                                     # A4, six labels of 105 x 99 mm
+    _grid("a4_8up", A4_MM, 2, 4),                                                     # A4, eight A7 labels
+    _grid("letter_1up", LETTER_MM, 1, 1),                                             # US Letter, one label
+    _grid("letter_2up", LETTER_MM, 1, 2),                                             # Letter, two labels of 8.5 x 5.5 in
+    _grid("letter_4up", LETTER_MM, 2, 2),                                             # Letter, four labels of 4.25 x 5.5 in
+    _grid("letter_6up", LETTER_MM, 2, 3),                                             # Letter, six labels of 4.25 x 3.67 in
+    _grid("letter_8up", LETTER_MM, 2, 4),                                             # Letter, eight labels of 4.25 x 2.75 in
 )}
 
 
@@ -153,11 +176,17 @@ def _wrap(text: str, font: str, size: float, width: float, max_lines: "int | Non
 
 def _fit(block: list, width: float, height: float, start: float, smallest: float) -> tuple:
     """(size, [(line, font)]) for the block, a list of (text, font): the largest size from `start` down to `smallest` at which it fits `height`
-    once the long lines are wrapped. At `smallest` it is returned as it is, so an address that cannot fit is clipped, never drawn outside the label."""
+    once the long lines are wrapped. At `smallest` what still does not fit is cut off after the last line that does (with an ellipsis), so an address that
+    cannot fit is clipped, never drawn outside the label."""
     size = start
     while True:
         wrapped = [(line, font) for text, font in block for line in _wrap(text, font, size, width)]
         if len(wrapped) * size * LEADING <= height or size <= smallest:
+            room = max(int(height // (size * LEADING)), 1)
+            if len(wrapped) > room:
+                wrapped = wrapped[:room]
+                text, font = wrapped[-1]
+                wrapped[-1] = (_clip(text.rstrip("…") + "…", font, size, width), font)
             return size, wrapped
         size -= 0.5
 
@@ -187,23 +216,37 @@ def layout(name: str):
 
 LOGO_MAX = (46 * mm, 16 * mm)
 CAPTION = 7                    # the small grey words "VAN" and "AAN"
+FULL = 148.5 * mm              # the smaller side of an A5 label: the size the shipping label's type sizes and margins are made for
+
+
+def _scale(box: Box) -> float:
+    """1 for a label as small as an A5 or larger, less for a smaller one (an A6 is 0.71, an A7 0.5): the type sizes, margins and logo of a layout follow it,
+    so the same layout fills a small label as well as it fills a large one. Never above 1: a whole A4 label is not given larger type than an A5 has."""
+    return min(1.0, min(box.width, box.height) / FULL)
+
+
+def _type(size: float, k: float, floor: float) -> float:
+    """A type size made for an A5 label, for a label scaled by `k`: in proportion, but never below `floor` points, which is the smallest a printer still makes legible."""
+    return max(floor, size * k)
 
 
 @layout("verzendlabel")
 def shipping_label(canvas: Canvas, box: Box, data: LabelData) -> None:
     """The customer's address large in the middle, the sender small at the top left (and the logo at the top right), and at the bottom what
     to find the order by: its number, the customer number and the subject. What is not there (a field the template leaves out) leaves no gap: with
-    nothing above or below, the address is centred on the whole label."""
+    nothing above or below, the address is centred on the whole label. On a label smaller than an A5 everything is made smaller in proportion (`_scale`)."""
     regular, bold = invoice_docs._fonts()
     t = lambda key, **params: translate(data.lang, key, **params)       # noqa: E731
-    pad, gap = 11 * mm, 7
+    k = _scale(box)
+    pad, gap = 11 * mm * k, 7 * k
+    caption_size, small, medium = _type(CAPTION, k, 5.5), _type(9, k, 7), _type(11, k, 8)
     left, right = box.x + pad, box.x + box.width - pad
     top, bottom = box.y + box.height - pad, box.y + pad
     width = right - left
 
     def caption(key: str, y: float) -> float:
         canvas.setFillColor(GREY)
-        below = _draw_lines(canvas, [(t(key).upper(), regular)], CAPTION, left, y)
+        below = _draw_lines(canvas, [(t(key).upper(), regular)], caption_size, left, y)
         canvas.setFillColor(colors.black)
         return below
 
@@ -215,10 +258,10 @@ def shipping_label(canvas: Canvas, box: Box, data: LabelData) -> None:
     header = 0.0
     if data.sender:
         sender = [(data.sender[0], bold)] + [(text, regular) for text in data.sender[1:]]
-        size, lines = _fit(sender, width * 0.6, 62, 9.5, 7)
+        size, lines = _fit(sender, width * 0.6, 62 * k, _type(9.5, k, 7), _type(7, k, 6.5))
         header = top - _draw_lines(canvas, lines, size, left, caption("label.from", top))
     if data.logo:
-        scale = min(LOGO_MAX[0] / data.logo["width_px"], LOGO_MAX[1] / data.logo["height_px"])
+        scale = min(LOGO_MAX[0] * k / data.logo["width_px"], LOGO_MAX[1] * k / data.logo["height_px"])
         w, h = data.logo["width_px"] * scale, data.logo["height_px"] * scale
         canvas.drawImage(ImageReader(BytesIO(data.logo["content"])), right - w, top - h, width=w, height=h, mask="auto")
         header = max(header, h)
@@ -229,42 +272,86 @@ def shipping_label(canvas: Canvas, box: Box, data: LabelData) -> None:
 
     # the bottom, when there is anything for it: the number of the order and of the customer, with the subject under them, and a rule above
     facts = ([t("label.order_number", n=data.number)] if data.number else []) + ([t("label.customer_number", number=data.customer_number)] if data.customer_number else [])
-    subject = _wrap(data.subject, regular, 9, width, max_lines=2) if data.subject else []
+    subject = _wrap(data.subject, regular, small, width, max_lines=2) if data.subject else []
     middle_bottom = bottom
     if facts or subject:
-        facts_h = 11 * LEADING if facts else 0
-        footer = facts_h + len(subject) * 9 * LEADING
+        facts_h = medium * LEADING if facts else 0
+        footer = facts_h + len(subject) * small * LEADING
         y = bottom + footer
         if facts:
-            _draw_lines(canvas, [(facts[0], bold)], 11, left, y)
+            _draw_lines(canvas, [(facts[0], bold)], medium, left, y)
         if len(facts) > 1:
-            _draw_lines(canvas, [(facts[1], bold)], 11, right, y, align="right")
-        _draw_lines(canvas, [(line, regular) for line in subject], 9, left, y - facts_h)
+            _draw_lines(canvas, [(facts[1], bold)], medium, right, y, align="right")
+        _draw_lines(canvas, [(line, regular) for line in subject], small, left, y - facts_h)
         rule(bottom + footer + gap)
         middle_bottom = bottom + footer + 2 * gap
 
     # the middle: who it goes to, as large as it fits, with the phone number under it for the courier; centred between the two rules
     if not data.recipient:
         return
-    caption_h = CAPTION * LEADING + 3
+    caption_h = caption_size * LEADING + 3 * k
     phone = t("label.phone", phone=data.phone) if data.phone else ""
-    phone_h = 11 * LEADING + 6 if phone else 0
+    phone_h = medium * LEADING + 6 * k if phone else 0
     block = [(data.recipient[0], bold)] + [(text, regular) for text in data.recipient[1:]]
-    size, lines = _fit(block, width, max(middle_top - middle_bottom - caption_h - phone_h, 30), 28, 10)
+    size, lines = _fit(block, width, max(middle_top - middle_bottom - caption_h - phone_h, 30 * k), 28, _type(10, k, 7))
     total = caption_h + len(lines) * size * LEADING + phone_h
     y = middle_top - max((middle_top - middle_bottom - total) / 2, 0)
-    y = _draw_lines(canvas, lines, size, left, caption("label.to", y) - 3)
+    y = _draw_lines(canvas, lines, size, left, caption("label.to", y) - 3 * k)
     if phone:
-        _draw_lines(canvas, [(phone, regular)], 11, left, y - 6)
+        _draw_lines(canvas, [(phone, regular)], medium, left, y - 6 * k)
+
+
+@layout("compact")
+def compact_label(canvas: Canvas, box: Box, data: LabelData) -> None:
+    """For small labels (or a lot of them on a sheet): no rules, no big header. The sender is one small line at the top (name, then the rest of the address after
+    it, cut where the label ends), the recipient takes the space under it as large as it fits, and what to find the order by is one line at the bottom: the
+    order number, the customer number and the subject, separated by dots. The logo is left out: there is no room for it on a label this small and a logo
+    printed at the size of a stamp helps nobody. What is not there leaves no gap."""
+    regular, bold = invoice_docs._fonts()
+    t = lambda key, **params: translate(data.lang, key, **params)       # noqa: E731
+    k = _scale(box)
+    pad, gap = 8 * mm * k, 5 * k
+    left, right = box.x + pad, box.x + box.width - pad
+    top, bottom = box.y + box.height - pad, box.y + pad
+    width = right - left
+    small, phone_size = _type(8, k, 6.5), _type(10, k, 7)
+
+    middle_top, middle_bottom = top, bottom
+    if data.sender:
+        line = _clip(" · ".join(data.sender), regular, small, width)
+        canvas.setFillColor(GREY)
+        _draw_lines(canvas, [(line, regular)], small, left, top)
+        canvas.setFillColor(colors.black)
+        middle_top = top - small * LEADING - gap
+    facts = [part for part in (t("label.order_number", n=data.number) if data.number else "", t("label.customer_number", number=data.customer_number) if data.customer_number else "", data.subject) if part]
+    if facts:
+        _draw_lines(canvas, [(_clip(" · ".join(facts), regular, small, width), regular)], small, left, bottom + small * LEADING)
+        middle_bottom = bottom + small * LEADING + gap
+    if not data.recipient:
+        return
+    phone = t("label.phone", phone=data.phone) if data.phone else ""
+    phone_h = phone_size * LEADING + 4 * k if phone else 0
+    block = [(data.recipient[0], bold)] + [(text, regular) for text in data.recipient[1:]]
+    size, lines = _fit(block, width, max(middle_top - middle_bottom - phone_h, 24 * k), 24, _type(9, k, 7))
+    total = len(lines) * size * LEADING + phone_h
+    y = middle_top - max((middle_top - middle_bottom - total) / 2, 0)
+    y = _draw_lines(canvas, lines, size, left, y)
+    if phone:
+        _draw_lines(canvas, [(phone, regular)], phone_size, left, y - 4 * k)
 
 
 # --- making the PDF ------------------------------------------------------------------------------------------------
 
-def render(order: dict, business: dict, logo: "dict | None", template: dict, slot: int) -> bytes:
-    """One page the size of the template's sheet with the label of this order in place number `slot`; the rest of the sheet stays empty."""
+def _sheet_and_layout(template: dict) -> tuple:
     sheet, draw = FORMATS.get(template["format"]), LAYOUTS.get(template["layout"])
     if sheet is None or draw is None:                                       # a sheet or layout that a later release no longer has
         raise ApiError(404, "label.err_no_template")
+    return sheet, draw
+
+
+def render(order: dict, business: dict, logo: "dict | None", template: dict, slot: int) -> bytes:
+    """One page the size of the template's sheet with the label of this order in place number `slot`; the rest of the sheet stays empty."""
+    sheet, draw = _sheet_and_layout(template)
     if not 1 <= slot <= len(sheet.slots):
         raise ApiError(400, "label.err_slot", max=len(sheet.slots))
     data = label_data(order, business, logo, template.get("fields"))
@@ -276,6 +363,42 @@ def render(order: dict, business: dict, logo: "dict | None", template: dict, slo
     canvas.showPage()
     canvas.save()
     return buffer.getvalue()
+
+
+MAX_BATCH = 200                # the most labels in one PDF: an order is one row, so this is only a guard against a request that would take the server minutes
+
+
+def render_batch(orders: list, business: dict, logo: "dict | None", template: dict, first_slot: int) -> bytes:
+    """The labels of all these orders, in this order, in one PDF with as many pages of the template's sheet as it takes. The first label goes in place
+    `first_slot` of the first page (a half-used sheet), the next ones in the places after it, and a new page starts when the places of the sheet are used up;
+    the places before `first_slot` stay empty, on the first page only. The same drawing as `render`, so one order's label is the same whether it comes alone
+    or in a batch."""
+    sheet, draw = _sheet_and_layout(template)
+    if not 1 <= first_slot <= len(sheet.slots):
+        raise ApiError(400, "label.err_slot", max=len(sheet.slots))
+    if not orders:
+        raise ApiError(404, "label.err_batch_none")
+    if len(orders) > MAX_BATCH:
+        raise ApiError(400, "label.err_batch_max", max=MAX_BATCH)
+    buffer = BytesIO()
+    canvas = Canvas(buffer, pagesize=(sheet.page_mm[0] * mm, sheet.page_mm[1] * mm), pageCompression=1)
+    lang = invoice_docs.invoice_language(business)
+    canvas.setTitle(translate(lang, "label.title_batch", count=len(orders)))
+    canvas.setAuthor(_one_line(business.get("name")))
+    for index, order in enumerate(orders, start=first_slot - 1):
+        place = index % len(sheet.slots)
+        if place == 0 and index:                                            # the places are used up: the next label starts a new sheet
+            canvas.showPage()
+        draw(canvas, _box(sheet, place + 1), label_data(order, business, logo, template.get("fields")))
+    canvas.showPage()
+    canvas.save()
+    return buffer.getvalue()
+
+
+def next_slot(sheet_id: str, first_slot: int, count: int) -> int:
+    """The place that comes after `count` labels were made from place `first_slot` of the sheet: where the next label of a half-used sheet goes."""
+    places = len(FORMATS[sheet_id].slots)
+    return (first_slot - 1 + count) % places + 1
 
 
 # --- the carrier's own label ---------------------------------------------------------------------------------------
@@ -397,15 +520,25 @@ def validated_templates(value) -> list:
     return out
 
 
+def _slot_name(sheet: Sheet, number: int, lang: str) -> str:
+    """The name of a place: the text of its own (`label.slot_<sheet>_<n>`: "Top", "Bottom") when there is one, else it is said by where it is, so a sheet of
+    eight places is not eight texts in two languages."""
+    key = f"label.slot_{sheet.id}_{number}"
+    name = translate(lang, key)
+    if name != key:
+        return name
+    return translate(lang, "label.slot_grid", place=number, row=(number - 1) // sheet.cols + 1, col=(number - 1) % sheet.cols + 1)
+
+
 def options(lang: str) -> dict:
     """What a template can be made of, with the names in `lang`: the screens draw their pull-downs from this and know no sheet or layout of their own."""
     return {
         "formats": [{"id": sheet.id, "name": translate(lang, f"label.format_{sheet.id}"),
-                     "slots": [{"id": n, "name": translate(lang, f"label.slot_{sheet.id}_{n}")} for n in range(1, len(sheet.slots) + 1)]}
+                     "slots": [{"id": n, "name": _slot_name(sheet, n, lang)} for n in range(1, len(sheet.slots) + 1)]}
                     for sheet in FORMATS.values()],
         "layouts": [{"id": name, "name": translate(lang, f"label.layout_{name}")} for name in LAYOUTS],
         "fields": [{"id": field, "name": translate(lang, f"label.field_{field}")} for field in FIELDS],
-        "max_templates": MAX_TEMPLATES, "max_name": MAX_NAME}
+        "max_templates": MAX_TEMPLATES, "max_name": MAX_NAME, "max_batch": MAX_BATCH}
 
 
 @bp.get("/options")

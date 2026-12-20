@@ -167,15 +167,17 @@ def test_only_an_administrator_changes_the_templates_and_everybody_sees_and_uses
     assert anna.get("/api/preferences").get_json()["label_templates"] == [kept]
     assert label(anna, order, kept, 1).status_code == 200
     options = anna.get("/api/labels/options").get_json()
-    assert [sheet["id"] for sheet in options["formats"]] == ["a4_2xa5"] and options["max_templates"] == labels.MAX_TEMPLATES
+    assert [sheet["id"] for sheet in options["formats"]] == list(labels.FORMATS) and options["max_templates"] == labels.MAX_TEMPLATES
 
 
 def test_the_options_come_in_the_language_asked_for(owner):
     nl = owner.get("/api/labels/options", headers={"X-Lang": "nl"}).get_json()
     en = owner.get("/api/labels/options", headers={"X-Lang": "en"}).get_json()
-    assert nl["formats"][0]["slots"] == [{"id": 1, "name": "Boven (label 1)"}, {"id": 2, "name": "Onder (label 2)"}]
-    assert en["formats"][0]["slots"] == [{"id": 1, "name": "Top (label 1)"}, {"id": 2, "name": "Bottom (label 2)"}]
-    assert nl["layouts"] == [{"id": "verzendlabel", "name": "Verzendlabel"}] and en["layouts"] == [{"id": "verzendlabel", "name": "Shipping label"}]
+    a5 = lambda found: next(sheet for sheet in found["formats"] if sheet["id"] == "a4_2xa5")                    # noqa: E731
+    assert a5(nl)["slots"] == [{"id": 1, "name": "Boven (label 1)"}, {"id": 2, "name": "Onder (label 2)"}]
+    assert a5(en)["slots"] == [{"id": 1, "name": "Top (label 1)"}, {"id": 2, "name": "Bottom (label 2)"}]
+    assert nl["layouts"] == [{"id": "verzendlabel", "name": "Verzendlabel"}, {"id": "compact", "name": "Compact (voor kleine labels)"}]
+    assert en["layouts"] == [{"id": "verzendlabel", "name": "Shipping label"}, {"id": "compact", "name": "Compact (for small labels)"}]
 
 
 def test_the_label_routes_need_a_session(client):
@@ -292,9 +294,218 @@ def test_a_new_sheet_and_a_new_layout_are_one_entry_each(owner, monkeypatch):
         assert text == "Jan Jansen" and x < A4[0] / 2 and y < A4[1] / 2                                  # the third place: bottom left
         assert label(owner, order, template, 5).status_code == 400
         options = owner.get("/api/labels/options", headers={"X-Lang": "nl"}).get_json()
-        assert [f["id"] for f in options["formats"]] == ["a4_2xa5", "a4_4xa6"] and options["formats"][1]["slots"][2]["name"] == "Linksonder"
+        assert [f["id"] for f in options["formats"]] == [*labels.FORMATS] and options["formats"][-1]["id"] == "a4_4xa6"
+        assert options["formats"][-1]["slots"][2]["name"] == "Linksonder"                                  # a text of its own wins over the generic name of a place
+        assert options["formats"][-1]["slots"][3]["name"] == "Label 4 (rij 4, kolom 1)"          # this hand-made sheet says nothing of columns: one
     finally:
         labels.LAYOUTS.pop("alleen_naam", None)
+
+
+# --- the sheets: A4 and Letter -----------------------------------------------------------------------------------
+
+GRID = {"a4_1up": (1, 1), "a4_2xa5": (1, 2), "a4_4up": (2, 2), "a4_6up": (2, 3), "a4_8up": (2, 4),
+        "letter_1up": (1, 1), "letter_2up": (1, 2), "letter_4up": (2, 2), "letter_6up": (2, 3), "letter_8up": (2, 4)}
+
+
+def test_there_are_sheets_of_1_2_4_6_and_8_labels_on_both_a4_and_letter():
+    assert set(labels.FORMATS) == set(GRID)
+    for sheet_id, (cols, rows) in GRID.items():
+        sheet = labels.FORMATS[sheet_id]
+        assert len(sheet.slots) == cols * rows and sheet.cols == cols
+        assert sheet.page_mm == ((210, 297) if sheet_id.startswith("a4") else (215.9, 279.4))
+        total = sum(w * h for _, _, w, h in sheet.slots)                                         # the labels together are the whole sheet: no margin, no gap
+        assert abs(total / (sheet.page_mm[0] * sheet.page_mm[1]) - 1) < 0.0001, sheet_id
+        assert all(abs(w - sheet.slots[0][2]) < 0.01 and abs(h - sheet.slots[0][3]) < 0.01 for _, _, w, h in sheet.slots)       # every label is as large as the first
+
+
+def test_letter_is_8_5_by_11_inch_and_its_labels_are_the_inches_they_say():
+    inch = 25.4
+    sheet = labels.FORMATS["letter_8up"]
+    assert abs(sheet.page_mm[0] / inch - 8.5) < 0.01 and abs(sheet.page_mm[1] / inch - 11) < 0.01
+    _, _, width, height = sheet.slots[0]
+    assert abs(width / inch - 4.25) < 0.01 and abs(height / inch - 2.75) < 0.01
+
+
+def test_the_places_are_numbered_row_by_row_from_the_top_left_and_called_that():
+    sheet = labels.FORMATS["a4_8up"]
+    assert [(x, y) for x, y, _, _ in sheet.slots][:4] == [(0, 0), (105, 0), (0, 74.25), (105, 74.25)]
+    nl = {s["id"]: s for s in labels.options("nl")["formats"]}
+    en = {s["id"]: s for s in labels.options("en")["formats"]}
+    assert nl["a4_8up"]["slots"][3]["name"] == "Label 4 (rij 2, kolom 2)" and en["a4_8up"]["slots"][3]["name"] == "Label 4 (row 2, column 2)"
+    assert nl["letter_1up"]["slots"] == [{"id": 1, "name": "Label 1 (rij 1, kolom 1)"}]
+    assert nl["a4_2xa5"]["slots"][0]["name"] == "Boven (label 1)"                              # a name of its own is kept
+
+
+@pytest.mark.parametrize("sheet_id", list(GRID))
+def test_the_label_comes_out_on_a_page_of_the_size_of_the_sheet_on_every_sheet(owner, sheet_id):
+    business(owner)
+    (template,) = templates(owner, {**TEMPLATE, "format": sheet_id})
+    order = new_order(owner)
+    sheet = labels.FORMATS[sheet_id]
+    for slot in (1, len(sheet.slots)):
+        res = label(owner, order, template, slot)
+        assert res.status_code == 200
+        page = PdfReader(io.BytesIO(res.data)).pages[0]
+        assert abs(float(page.mediabox.width) - sheet.page_mm[0] * mm) < 0.5 and abs(float(page.mediabox.height) - sheet.page_mm[1] * mm) < 0.5
+        box = labels._box(sheet, slot)
+        written = extents(res.data)
+        assert any("Jan Jansen" in text for _, _, _, text in written)
+        assert all(box.x <= x and end <= box.x + box.width + 0.5 and box.y <= y <= box.y + box.height for x, y, end, _ in written)
+
+
+def test_a_small_label_has_smaller_type_than_a_large_one_but_never_too_small_and_a_large_one_is_what_it_was():
+    order = {"number": 7, "customer_name": "Jan Jansen", "customer_number": "K1", "address": "Kerkstraat 1", "postal_code": "1234 AB", "city": "Utrecht", "country": "Nederland",
+             "phone": "06 12345678", "subject": "Rack-houders", "email": "", "notes": ""}
+    shop = {"name": "Flux76 Prints"}
+
+    def size_of(sheet_id, word, layout="verzendlabel"):
+        pdf = labels.render(order, shop, None, {"format": sheet_id, "layout": layout}, 1)
+        sizes = []
+        PdfReader(io.BytesIO(pdf)).pages[0].extract_text(visitor_text=lambda text, cm, tm, font, size: sizes.append(size * (tm[0] or 1)) if word in text else None)
+        return sizes[0]
+
+    def smallest(sheet_id, layout):
+        pdf = labels.render(order, shop, None, {"format": sheet_id, "layout": layout}, 1)
+        sizes = []
+        PdfReader(io.BytesIO(pdf)).pages[0].extract_text(visitor_text=lambda text, cm, tm, font, size: sizes.append(size * (tm[0] or 1)) if text.strip() else None)
+        return min(sizes)
+    assert size_of("a4_2xa5", "Jan Jansen") == 28 and size_of("a4_1up", "Jan Jansen") == 28           # a label of an A5 or larger: the sizes it always had
+    assert size_of("a4_2xa5", "Flux76 Prints") == 9.5 and size_of("a4_1up", "Flux76 Prints") == 9.5
+    assert size_of("a4_8up", "Jan Jansen") < 28                                                       # the address takes what fits
+    assert size_of("a4_4up", "Flux76 Prints") < 9.5 and size_of("a4_8up", "Flux76 Prints") <= size_of("a4_4up", "Flux76 Prints")
+    for sheet_id in labels.FORMATS:                                                                   # but nothing is set smaller than a printer makes legible
+        for layout in labels.LAYOUTS:
+            assert smallest(sheet_id, layout) >= 5.5, (sheet_id, layout)
+    assert labels._scale(labels.Box(0, 0, 600, 500)) == 1 and labels._scale(labels.Box(0, 0, 100, 400)) < 1
+
+
+def test_the_compact_layout_has_everything_on_one_small_label_and_leaves_out_the_logo(owner):
+    business(owner)
+    upload_logo(owner, "logo.png", picture())
+    (template,) = templates(owner, {**TEMPLATE, "format": "a4_8up", "layout": "compact"})
+    order = new_order(owner, subject="Rack-houders voor oktober", phone="06 12345678")
+    pdf = label(owner, order, template, 2).data
+    said = " ".join(text for _, _, text in texts(pdf))
+    for word in ("Flux76 Prints", "Jan Jansen", "Kerkstraat 1", "1234 AB Utrecht", "Nederland", "Tel. 06 12345678", f"Bestelling {order['number']}", f"Klantnummer {order['customer_number']}", "Rack-houders"):
+        assert word in said, (word, said)
+    assert pdf_images(pdf) == 0
+    assert all(y > A4[1] / 2 and x > 105 * mm - 1 for x, y, _ in texts(pdf))                 # the second place: top right
+
+
+# --- the labels of several orders in one PDF ---------------------------------------------------------------------
+
+def pages_of(pdf: bytes) -> list:
+    """For every page of the PDF the text on it, as (x, y, text) in points from the bottom left corner."""
+    out = []
+    for page in PdfReader(io.BytesIO(pdf)).pages:
+        found = []
+        page.extract_text(visitor_text=lambda text, cm, tm, _font, _size, found=found: found.append((tm[4] * cm[0] + tm[5] * cm[2] + cm[4], tm[4] * cm[1] + tm[5] * cm[3] + cm[5], text.strip())) if text.strip() else None)
+        out.append(found)
+    return out
+
+
+def many(owner, n, **template):
+    """n orders for n customers (Klant 1 ... Klant n, in the order made), and the template (on a4_4up unless told otherwise)."""
+    business(owner)
+    (made,) = templates(owner, {**TEMPLATE, "format": "a4_4up", **template})
+    orders = [new_order(owner, customer_name=f"Klant {i}", address=f"Straat {i}") for i in range(1, n + 1)]
+    return made, orders
+
+
+def batch(owner, template, slot=None, **query):
+    parts = [f"template={template['id']}"] + ([f"slot={slot}"] if slot is not None else []) + [f"{key}={value}" for key, value in query.items()]
+    return owner.get("/api/orders/labels?" + "&".join(parts), headers=H)
+
+
+def who(page) -> list:
+    """The customers on a page, in the order of the places on the sheet: top left, top right, bottom left, bottom right."""
+    named = sorted((found for found in page if re.fullmatch(r"Klant \d+", found[2])), key=lambda found: (found[1] < A4[1] / 2, found[0]))
+    return [text for _, _, text in named]
+
+
+def test_every_open_order_gets_its_label_on_the_places_of_a_sheet_one_after_the_other(owner):
+    template, orders = many(owner, 6)
+    res = batch(owner, template)
+    assert res.status_code == 200 and res.mimetype == "application/pdf" and res.data.startswith(b"%PDF")
+    assert res.headers["X-Label-Count"] == "6" and re.fullmatch(r'attachment; filename="Labels-\d{4}-\d{2}-\d{2}\.pdf"', res.headers["Content-Disposition"])
+    pages = pages_of(res.data)
+    assert len(pages) == 2                                                                          # four places on a sheet: 4 and then 2
+    assert who(pages[0]) == ["Klant 1", "Klant 2", "Klant 3", "Klant 4"] and who(pages[1]) == ["Klant 5", "Klant 6"]
+    assert abs(float(PdfReader(io.BytesIO(res.data)).pages[1].mediabox.width) - A4[0]) < 0.5
+    assert [o["number"] for o in orders] == sorted(o["number"] for o in orders)
+
+
+def test_the_first_label_goes_in_the_place_asked_for_and_the_places_before_it_stay_empty(owner):
+    template, _ = many(owner, 3)
+    pages = pages_of(batch(owner, template, slot=3).data)
+    assert len(pages) == 2
+    assert who(pages[0]) == ["Klant 1", "Klant 2"] and all(y < A4[1] / 2 for _, y, _ in pages[0])                    # places 3 and 4: the bottom half
+    assert who(pages[1]) == ["Klant 3"] and all(y > A4[1] / 2 and x < A4[0] / 2 for x, y, _ in pages[1])         # a new sheet starts at place 1: top left
+
+
+def test_exactly_a_full_sheet_makes_one_page_and_not_an_empty_second(owner):
+    template, _ = many(owner, 4)
+    assert len(PdfReader(io.BytesIO(batch(owner, template).data)).pages) == 1
+    assert len(PdfReader(io.BytesIO(batch(owner, template, slot=2).data)).pages) == 2
+
+
+def test_a_label_in_a_batch_is_the_label_of_the_order_alone(owner):
+    template, orders = many(owner, 2)
+    alone = texts(label(owner, orders[1], template, 1).data)
+    together = [found for found in pages_of(batch(owner, template, slot=1).data)[0] if found[0] > A4[0] / 2 - 1 and found[1] > A4[1] / 2]               # place 2: top right
+    assert [text for _, _, text in together] == [text for _, _, text in alone]                      # the same words in the same order, drawn by the same layout
+    assert all(abs((x - A4[0] / 2) - ax) < 0.01 and abs(y - ay) < 0.01 for (x, y, _), (ax, ay, _) in zip(together, alone))      # on place 2 instead of place 1: half a sheet to the right
+
+
+def test_only_the_open_orders_are_in_the_batch_unless_told_otherwise(owner):
+    from app import orders as orders_module, reservations
+    assert orders_module.OPEN_STATUSES == reservations.OPEN and "verstuurd" not in reservations.OPEN        # "open" is the app's own word for an order that is not sent yet
+    template, orders = many(owner, 7)
+    for order, status in zip(orders, ("nieuw", "wacht_op_betaling", "in_behandeling", "verwerkt", "verstuurd", "afgehandeld", "geannuleerd")):
+        assert owner.patch(f"/api/orders/{order['id']}/status", json={"status": status}, headers=H).status_code == 200
+    res = batch(owner, template)
+    assert res.headers["X-Label-Count"] == "4" and who(pages_of(res.data)[0]) == ["Klant 1", "Klant 2", "Klant 3", "Klant 4"]
+    res = batch(owner, template, status="verstuurd,geannuleerd")
+    assert res.headers["X-Label-Count"] == "2" and who(pages_of(res.data)[0]) == ["Klant 5", "Klant 7"]
+    assert batch(owner, template, status="nieuw").headers["X-Label-Count"] == "1"
+    assert batch(owner, template, status="nieuw,nieuw").headers["X-Label-Count"] == "1"            # a status named twice is one
+
+
+def test_a_batch_that_cannot_be_made_says_why_and_makes_nothing(owner):
+    template, orders = many(owner, 1)
+    assert batch(owner, template, slot=5).status_code == 400 and "4" in batch(owner, template, slot=5).get_json()["error"]
+    assert batch(owner, template, slot="x").status_code == 400
+    assert batch(owner, template, status="onbekend").status_code == 400
+    assert batch(owner, {"id": "nope"}).status_code == 404
+    owner.patch(f"/api/orders/{orders[0]['id']}/status", json={"status": "afgehandeld"}, headers=H)
+    none = batch(owner, template)
+    assert none.status_code == 404 and none.get_json()["error"] == "Er zijn geen bestellingen om labels voor te maken."
+
+
+def test_a_batch_is_capped_and_the_cap_is_in_the_options(owner, monkeypatch):
+    template, _ = many(owner, 3)
+    monkeypatch.setattr(labels, "MAX_BATCH", 2)
+    assert batch(owner, template).status_code == 400
+    assert owner.get("/api/labels/options", headers=H).get_json()["max_batch"] == 2
+    monkeypatch.setattr(labels, "MAX_BATCH", 3)
+    assert batch(owner, template).status_code == 200
+
+
+def test_the_batch_route_needs_a_session(client):
+    assert client.get("/api/orders/labels?template=x", headers=H).status_code == 401
+
+
+def test_the_batch_follows_the_language_of_the_invoice_and_uses_the_fields_of_the_template(owner):
+    business(owner, invoice_language="en")
+    (template,) = templates(owner, {**TEMPLATE, "format": "a4_4up", "fields": {"order_number": False, "sender": False}})
+    new_order(owner)
+    said = " ".join(text for page in pages_of(batch(owner, template).data) for _, _, text in page)
+    assert "Jan Jansen" in said and "Flux76 Prints" not in said and "Order " not in said and "Customer number K9999" in said
+
+
+def test_the_place_after_a_batch_is_where_the_next_label_of_the_sheet_goes():
+    assert labels.next_slot("a4_4up", 1, 2) == 3 and labels.next_slot("a4_4up", 3, 2) == 1 and labels.next_slot("a4_4up", 1, 4) == 1
+    assert labels.next_slot("a4_4up", 2, 7) == 1 and labels.next_slot("a4_1up", 1, 5) == 1
 
 
 # --- the fields ------------------------------------------------------------------------------------------------
