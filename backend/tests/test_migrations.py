@@ -75,8 +75,9 @@ def _before_in_progress(tmp_path):
     """A folder with every migration before the one that adds the status "in_behandeling" (0022), which rebuilds `orders`, and what came after it."""
     work = tmp_path / "migrations-before"
     shutil.copytree(MIGRATIONS_DIR, work, ignore=shutil.ignore_patterns("__pycache__"))
-    for later in work.glob("00[2-9][2-9]_*.sql"):
-        later.unlink()
+    for later in work.glob("[0-9][0-9][0-9][0-9]_*.sql"):
+        if int(later.name[:4]) >= 22:
+            later.unlink()
     return work
 
 
@@ -107,7 +108,8 @@ def test_the_orders_table_is_rebuilt_without_losing_an_order_a_line_or_an_invoic
     raw.close()
 
     assert run_migrations(fresh_db) == ["0022_order_status_in_progress.sql", "0023_order_line_model_price.sql", "0024_invoice_imports.sql", "0025_customer_origin.sql",
-                                        "0026_order_status_cancelled.sql", "0027_order_carrier_labels.sql", "0028_bambulab_id.sql"]
+                                        "0026_order_status_cancelled.sql", "0027_order_carrier_labels.sql", "0028_bambulab_id.sql", "0029_order_status_awaiting_payment.sql",
+                                        "0030_order_line_negative_margin.sql", "0031_item_stock.sql", "0032_print_plan.sql"]
 
     raw = _raw(fresh_db)
     for table, rows in want.items():
@@ -127,7 +129,7 @@ def test_the_rebuilt_orders_table_takes_the_new_status_and_still_refuses_others(
     _orders_with_everything(fresh_db)
     run_migrations(fresh_db)
     raw = _raw(fresh_db)
-    for status in ("nieuw", "in_behandeling", "verwerkt", "verstuurd", "afgehandeld", "geannuleerd"):
+    for status in ("nieuw", "wacht_op_betaling", "in_behandeling", "verwerkt", "verstuurd", "afgehandeld", "geannuleerd"):
         assert raw.execute("UPDATE orders SET status = ? WHERE id = '22222222-2222-4222-8222-222222222222'", (status,)).rowcount == 1
     with pytest.raises(sqlite3.IntegrityError):
         raw.execute("UPDATE orders SET status = 'onbekend' WHERE id = '22222222-2222-4222-8222-222222222222'")
@@ -166,27 +168,36 @@ def test_a_rebuilding_migration_that_breaks_a_foreign_key_is_rolled_back_whole(f
     raw.close()
 
 
-def _before_cancelled(tmp_path):
-    """A folder with every migration but the last one that rebuilt `orders` for a status: 0026, "geannuleerd"."""
+def _before_status(tmp_path, migration):
+    """Keep the child tables, but leave out this status migration and later status rebuilds."""
     work = tmp_path / "migrations-before-cancelled"
     shutil.copytree(MIGRATIONS_DIR, work, ignore=shutil.ignore_patterns("__pycache__"))
-    (work / "0026_order_status_cancelled.sql").unlink()
+    (work / migration).unlink()
+    if migration != "0029_order_status_awaiting_payment.sql":
+        (work / "0029_order_status_awaiting_payment.sql").unlink()
     return work
 
 
-def test_the_cancelled_status_is_added_without_losing_an_order_a_line_or_an_invoice(fresh_db, tmp_path):
-    run_migrations(fresh_db, _before_cancelled(tmp_path))
+@pytest.mark.parametrize("status,migration", [
+    ("geannuleerd", "0026_order_status_cancelled.sql"),
+    ("wacht_op_betaling", "0029_order_status_awaiting_payment.sql"),
+])
+def test_a_status_is_added_without_losing_an_order_a_line_or_an_invoice(fresh_db, tmp_path, status, migration):
+    run_migrations(fresh_db, _before_status(tmp_path, migration))
     _orders_with_everything(fresh_db)
     raw = _raw(fresh_db)
     with pytest.raises(sqlite3.IntegrityError):                                                        # not possible yet: the migration is what allows it
-        raw.execute("UPDATE orders SET status = 'geannuleerd' WHERE id = '22222222-2222-4222-8222-222222222222'")
+        raw.execute("UPDATE orders SET status = ? WHERE id = '22222222-2222-4222-8222-222222222222'", (status,))
     raw.rollback()
     raw.execute("INSERT INTO order_carrier_labels (order_id, filename, content, size_bytes) VALUES ('11111111-1111-4111-8111-111111111111', 'label.pdf', ?, 4)", (b"%PDF",))
     raw.commit()                                                                                       # a carrier's label, a child of the order like its lines and its invoice
     want = {table: raw.execute(f"SELECT * FROM {table} ORDER BY 1, 2").fetchall() for table in ("orders", "order_lines", "invoice_pdfs", "order_carrier_labels", "customers")}
     raw.close()
 
-    assert run_migrations(fresh_db) == ["0026_order_status_cancelled.sql"]
+    expected = [migration]
+    if migration != "0029_order_status_awaiting_payment.sql":
+        expected.append("0029_order_status_awaiting_payment.sql")
+    assert run_migrations(fresh_db) == expected
 
     raw = _raw(fresh_db)
     for table, rows in want.items():
@@ -197,9 +208,36 @@ def test_the_cancelled_status_is_added_without_losing_an_order_a_line_or_an_invo
     assert {r[1] for r in raw.execute("PRAGMA index_list(orders)")} >= {"orders_order_date_idx", "orders_customer_idx"}
     assert raw.execute("SELECT name FROM sqlite_master WHERE name = 'orders_new'").fetchone() is None
 
-    for oid in ("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"):   # the invoiced order too: it is cancelled, not removed
-        assert raw.execute("UPDATE orders SET status = 'geannuleerd' WHERE id = ?", (oid,)).rowcount == 1
+    for oid in ("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"):
+        assert raw.execute("UPDATE orders SET status = ? WHERE id = ?", (status, oid)).rowcount == 1
     with pytest.raises(sqlite3.IntegrityError):
         raw.execute("UPDATE orders SET status = 'onbekend' WHERE id = '22222222-2222-4222-8222-222222222222'")
     assert raw.execute("SELECT count(*) FROM order_lines").fetchone() == (4,) and raw.execute("SELECT count(*) FROM invoice_pdfs").fetchone() == (1,)
+    raw.close()
+
+
+def test_an_order_line_can_have_a_negative_margin_after_its_table_is_rebuilt_without_losing_a_line(fresh_db, tmp_path):
+    work = tmp_path / "migrations-before-discount"
+    shutil.copytree(MIGRATIONS_DIR, work, ignore=shutil.ignore_patterns("__pycache__"))
+    (work / "0030_order_line_negative_margin.sql").unlink()
+    (work / "0031_item_stock.sql").unlink()                                                            # a later migration: it is applied after the rebuild
+    run_migrations(fresh_db, work)
+    _orders_with_everything(fresh_db)
+    raw = _raw(fresh_db)
+    with pytest.raises(sqlite3.IntegrityError):                                                        # not possible yet: the migration is what allows it
+        raw.execute("UPDATE order_lines SET margin_pct = -10 WHERE position = 0")
+    raw.rollback()
+    want = raw.execute("SELECT * FROM order_lines ORDER BY 2, 3").fetchall()
+    raw.close()
+
+    assert run_migrations(fresh_db) == ["0030_order_line_negative_margin.sql", "0031_item_stock.sql"]
+
+    raw = _raw(fresh_db)
+    assert raw.execute("SELECT * FROM order_lines ORDER BY 2, 3").fetchall() == [(*row, "", "") for row in want] and len(want) == 4        # every column of every row, as it was
+    assert raw.execute("UPDATE order_lines SET margin_pct = -100 WHERE position = 0").rowcount == 2
+    with pytest.raises(sqlite3.IntegrityError):                                                        # a discount of more than the whole price is none
+        raw.execute("UPDATE order_lines SET margin_pct = -100.01 WHERE position = 1")
+    assert {r[1] for r in raw.execute("PRAGMA index_list(order_lines)")} >= {"order_lines_order_idx", "order_lines_project_idx"}
+    assert raw.execute("PRAGMA foreign_key_check").fetchall() == [] and raw.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    assert raw.execute("SELECT count(*) FROM invoice_pdfs").fetchone() == (1,)
     raw.close()

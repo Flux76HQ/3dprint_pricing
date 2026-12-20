@@ -33,6 +33,8 @@ MAX_PAINT_DIGITS = 20_000            # of one triangle's painted-on colours
 PAINT_ATTRIBUTES = ("paint_color", "mmu_segmentation")      # Bambu Studio / OrcaSlicer, PrusaSlicer
 MAX_PICTURE_BYTES = 16 * 1024 * 1024  # the slicer's picture of a plate
 MAX_PLATES = 64                       # build plates of one project that are listed
+MAX_NAME = 80                         # characters kept of a plate's or an object's name
+MAX_OBJECTS = 8                       # object names kept per plate
 SLICER_PROFILE = re.compile(r"[A-Za-z0-9_.-]{1,20}")   # a filament profile's code as the slicer writes it into a sliced file
 MESH_MAGIC = b"PPM1"
 NO_COLOUR = b"\x00\x00\x00\x00"
@@ -631,6 +633,78 @@ def _plates_from_gcode_headers(zf):
     return plates
 
 
+# --- what a plate is called -------------------------------------------------------------
+
+def _name(text) -> str:
+    """A name from a file, as one line of at most MAX_NAME characters (control characters become spaces)."""
+    return re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f]", " ", str(text or ""))).strip()[:MAX_NAME]
+
+
+def _plate_names(zf) -> dict:
+    """{plate number: the name the person gave the plate in Bambu Studio / OrcaSlicer}, from `Metadata/model_settings.config`; a plate without a name is not in it."""
+    name = "Metadata/model_settings.config"
+    names = {}
+    if name not in zf.namelist() or zf.getinfo(name).file_size > MAX_SETTINGS_BYTES:
+        return names
+    with zf.open(name) as fh:
+        for plate in ET.parse(fh).getroot().iter("plate"):
+            meta = {m.get("key"): m.get("value") for m in plate.findall("metadata")}
+            if str(meta.get("plater_id", "")).isdigit() and _name(meta.get("plater_name")) and len(names) < MAX_PLATES:
+                names[int(meta["plater_id"])] = _name(meta["plater_name"])
+    return names
+
+
+def _plate_objects(zf) -> dict:
+    """{plate number: [the names of the objects that are printed on it]}, from `Metadata/slice_info.config` (an object the slicer skipped is left out)."""
+    name = "Metadata/slice_info.config"
+    found = {}
+    if name not in zf.namelist() or zf.getinfo(name).file_size > MAX_SETTINGS_BYTES:
+        return found
+    with zf.open(name) as fh:
+        for position, plate in enumerate(ET.parse(fh).getroot().iter("plate"), 1):
+            meta = {m.get("key"): m.get("value") for m in plate.findall("metadata")}
+            index = int(_number(meta.get("index")) or position)
+            names = []
+            for obj in plate.findall("object"):
+                label = _name(obj.get("name"))
+                if label and str(obj.get("skipped", "")).lower() != "true" and label not in names and len(names) < MAX_OBJECTS:
+                    names.append(label)
+            found[index] = names
+    return found
+
+
+def _plate_labels(zf) -> dict:
+    """{plate number: {name, objects, picture}} of a sliced 3MF: what the plate is called, what stands on it, and whether the slicer left a picture of it
+    (`/api/print-files/<id>/preview?plate=N`). Empty where the file says nothing; a file that cannot be read gives what could be."""
+    pictures = {int(m.group(1)) for info in zf.infolist()
+                if (m := re.fullmatch(r"Metadata/plate_(\d{1,3})\.png", info.filename)) and 0 < info.file_size <= MAX_PICTURE_BYTES}
+    try:
+        names = _plate_names(zf)
+    except (ET.ParseError, DefusedXmlException, ValueError):
+        names = {}
+    try:
+        objects = _plate_objects(zf)
+    except (ET.ParseError, DefusedXmlException, ValueError):
+        objects = {}
+    return {n: {"name": names.get(n, ""), "objects": objects.get(n, []), "picture": n in pictures} for n in sorted(set(names) | set(objects) | pictures)[:MAX_PLATES]}
+
+
+def plate_labels(path: Path, extension: str) -> dict:
+    """The same, for a stored file; nothing for an STL or a file that cannot be opened."""
+    if extension.lower().lstrip(".") != "3mf":
+        return {}
+    try:
+        with zipfile.ZipFile(path) as zf:
+            return _plate_labels(zf)
+    except (zipfile.BadZipFile, OSError):
+        return {}
+
+
+def with_labels(plates: list, labels: dict) -> list:
+    """`plates` (as `analyze` lists them) with the name, objects and picture of each; every plate has the three, empty where the file says nothing."""
+    return [{**p, **labels.get(p.get("index"), {"name": "", "objects": [], "picture": False})} for p in plates]
+
+
 # --- the size of what a plate prints ----------------------------------------------------
 #
 # A sliced file (`.gcode.3mf`) holds only the print job, no model, so its size is read from the G-code itself: the extent of the
@@ -836,6 +910,7 @@ def analyze(path: Path, extension: str) -> dict:
         sizes = _plate_sizes(zf) if plates else {}
         for plate in plates:
             plate["size_mm"] = sizes.get(plate["index"])
+        plates = with_labels(plates, _plate_labels(zf)) if plates else plates
         try:
             geometry = threemf_geometry(zf)
         except (PrintFileError, ET.ParseError, DefusedXmlException) as exc:

@@ -457,14 +457,16 @@ def test_a_label_in_a_batch_is_the_label_of_the_order_alone(owner):
     assert all(abs((x - A4[0] / 2) - ax) < 0.01 and abs(y - ay) < 0.01 for (x, y, _), (ax, ay, _) in zip(together, alone))      # on place 2 instead of place 1: half a sheet to the right
 
 
-def test_only_the_orders_that_are_still_to_be_sent_are_open_unless_told_otherwise(owner):
-    template, orders = many(owner, 5)
-    for order, status in zip(orders, ("nieuw", "in_behandeling", "verwerkt", "verstuurd", "geannuleerd")):
+def test_only_the_open_orders_are_in_the_batch_unless_told_otherwise(owner):
+    from app import orders as orders_module, reservations
+    assert orders_module.OPEN_STATUSES == reservations.OPEN and "verstuurd" not in reservations.OPEN        # "open" is the app's own word for an order that is not sent yet
+    template, orders = many(owner, 7)
+    for order, status in zip(orders, ("nieuw", "wacht_op_betaling", "in_behandeling", "verwerkt", "verstuurd", "afgehandeld", "geannuleerd")):
         assert owner.patch(f"/api/orders/{order['id']}/status", json={"status": status}, headers=H).status_code == 200
     res = batch(owner, template)
-    assert res.headers["X-Label-Count"] == "3" and who(pages_of(res.data)[0]) == ["Klant 1", "Klant 2", "Klant 3"]
+    assert res.headers["X-Label-Count"] == "4" and who(pages_of(res.data)[0]) == ["Klant 1", "Klant 2", "Klant 3", "Klant 4"]
     res = batch(owner, template, status="verstuurd,geannuleerd")
-    assert res.headers["X-Label-Count"] == "2" and who(pages_of(res.data)[0]) == ["Klant 4", "Klant 5"]
+    assert res.headers["X-Label-Count"] == "2" and who(pages_of(res.data)[0]) == ["Klant 5", "Klant 7"]
     assert batch(owner, template, status="nieuw").headers["X-Label-Count"] == "1"
     assert batch(owner, template, status="nieuw,nieuw").headers["X-Label-Count"] == "1"            # a status named twice is one
 

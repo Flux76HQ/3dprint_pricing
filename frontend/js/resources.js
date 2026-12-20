@@ -1,16 +1,16 @@
 import { api, upload } from './api.js';
 import { getLanguage, t } from './i18n.js';
-import { colourOf, spoolIcon, stockTile } from './filament-ui.js';
+import { amsLabel, colourOf, rollCounts, spoolIcon, stockShelfRow, stockTile } from './filament-ui.js';
 import { groupField, groupsView, moveRolls } from './groups.js';
 import { openBulkScan } from './bulk-scan.js';
 import { listView, rowActions } from './listview.js';
 import { goTo } from './pwa.js';
 import { scanBarcode } from './scanner.js';
-import { livePanel, serialField } from './haspelsync.js';
+import { amsPanel, livePanel, serialField } from './haspelsync.js';
 import { bambuBar, cloudSignedIn } from './bambu-cloud.js';
 import { spoolmanBar } from './spoolman.js';
 import { colourLabel, filledText, rowFor, spoolmanDbCatalogue } from './spoolmandb.js';
-import { askChoice, confirmDialog, enhanceDialog, eur, field, fmt, h, icon, spoolName, toast } from './ui.js';
+import { askChoice, confirmDialog, enhanceDialog, money, field, fmt, h, icon, spoolName, toast } from './ui.js';
 
 // Declarative config for the three inventory/rate screens. Money and quantities are
 // sent as typed; the server validates and is the only place that decides what is valid.
@@ -29,20 +29,28 @@ function catalogue(id, path, text) {
       { key: 'name', label: t('common.name'), type: 'text', required: true, placeholder: text.name_ph },
       { key: 'unit', label: text.unit, type: 'select', options: UNIT_OPTIONS.map(([value, label]) => [value, t(label)]) },
       { key: 'price', label: text.price, type: 'number', required: true, hint: text.price_hint },
+      { key: 'stock', label: t('stock.on_hand'), type: 'stock' },
       { key: 'notes', label: t('common.notes'), type: 'textarea' },
     ],
     card(item) {
-      return { title: item.name, subtitle: item.notes || null, stats: [[t(UNIT_PRICE[item.unit] || UNIT_PRICE.stuks), eur(item.price)]] };
+      return { title: item.name, subtitle: item.notes || null, stats: [[t(UNIT_PRICE[item.unit] || UNIT_PRICE.stuks), money(item.price)], [t('stock.on_hand'), stockCell(item)]] };
     },
     search: (item) => [item.name, item.notes],
-    sorts: [byName(), { key: 'price', label: t('sort.price'), value: (item) => Number(item.price) }, { key: 'unit', label: text.unit, value: (item) => unitName(item.unit) }],
+    sorts: [byName(), { key: 'price', label: t('sort.price'), value: (item) => Number(item.price) }, stockSort(), { key: 'unit', label: text.unit, value: (item) => unitName(item.unit) }],
     columns: [nameColumn(),
       { label: text.unit, sort: 'unit', cell: (item) => unitName(item.unit) },
-      { label: text.price, sort: 'price', cls: 'num strong', cell: (item) => eur(item.price) }],
+      stockColumn(),
+      { label: text.price, sort: 'price', cls: 'num strong', cell: (item) => money(item.price) }],
   };
 }
 
 // What every list of things with a name shares: the order by name, and the first column (the name, with the notes under it).
+/** A quantity of stock without trailing zeros ("12", "2.5"). */
+const qty = (v) => String(Math.round(Number(v || 0) * 1000) / 1000);
+/** The stock of an item in a list: a number, red when there is none (or less: an order can take more than there is). */
+const stockCell = (item) => h('span', { class: Number(item.stock) <= 0 ? 'stock-out' : '' }, qty(item.stock));
+const stockColumn = () => ({ label: t('stock.on_hand'), sort: 'stock', cls: 'num strong', cell: stockCell });
+const stockSort = () => ({ key: 'stock', label: t('stock.on_hand'), value: (item) => Number(item.stock || 0) });
 const unitName = (unit) => t((UNIT_OPTIONS.find(([value]) => value === unit) || UNIT_OPTIONS[0])[1]);
 const byName = () => ({ key: 'name', label: t('sort.name'), value: (item) => item.name });
 const nameColumn = (badge = () => null, lead = () => null) => ({ label: t('common.name'), sort: 'name', cls: 'main', cell: (item) => h('div', { class: 'cell-main' }, lead(item),
@@ -75,7 +83,7 @@ const filamentFilters = () => [
   { key: 'material', label: t('filter.material'), all: t('filter.all_materials'), value: (row) => row.material },
   { key: 'brand', label: t('filter.brand'), all: t('filter.all_brands'), value: (row) => row.brand },
   { key: 'product_type', label: t('filter.type'), all: t('filter.all_types'), value: (row) => row.product_type }];
-const filamentText = (row) => [row.brand, row.product_type, row.colour, row.material, row.barcode, ...(row.barcodes || [])];
+const filamentText = (row) => [row.brand, row.product_type, row.colour, row.colour_hex, String(row.colour_hex || '').replace('#', ''), row.material, row.barcode, ...(row.barcodes || [])];
 
 // Built on every call, so the labels follow the language of the screen.
 function resources() {
@@ -110,8 +118,8 @@ function resources() {
       return {
         icon: spoolIcon(colourOf(item), 34),
         title: spoolName(item, ' · '), badge: item.spoolman_id ? t('spoolman.badge') : (item.bambu_id ? t('bambu.badge') : null),
-        subtitle: [item.material, t('filament.per_roll_price', { price: eur(item.price) })].filter(Boolean).join(' · '),
-        stats: [[t('filament.per_kg'), eur(perKg(item))], [t('filament.left'), `${fmt(item.remaining_g, 0)} g`], [t('filament.diameter_short'), `${fmt(item.diameter_mm)} mm`],
+        subtitle: [item.material, t('filament.per_roll_price', { price: money(item.price) })].filter(Boolean).join(' · '),
+        stats: [[t('filament.per_kg'), money(perKg(item))], [t('filament.left'), `${fmt(item.remaining_g, 0)} g`], [t('filament.diameter_short'), `${fmt(item.diameter_mm)} mm`],
           ...(item.print_temp_c != null ? [[t('filament.print_temp_short'), `${item.print_temp_c} °C`]] : []),
           ...(item.bed_temp_c != null ? [[t('filament.bed_temp_short'), `${item.bed_temp_c} °C`]] : [])],
         extra: meter(item),
@@ -146,8 +154,8 @@ function resources() {
       { label: t('sort.material'), sort: 'material', cell: (item) => item.material || '—' },
       { label: t('group.title'), sort: 'group', wide: true, cell: (item) => item.group_name || '—' },
       { label: t('sort.left'), sort: 'left', cls: 'meter-cell', cell: (item) => h('div', { class: 'cell-meter' }, h('span', { class: 'num' }, `${fmt(item.remaining_g, 0)} g`), meter(item)) },
-      { label: t('sort.per_kg'), sort: 'per_kg', cls: 'num', cell: (item) => eur(perKg(item)) },
-      { label: t('filament.roll_price'), cls: 'num', wide: true, cell: (item) => eur(item.price) },
+      { label: t('sort.per_kg'), sort: 'per_kg', cls: 'num', cell: (item) => money(perKg(item)) },
+      { label: t('filament.roll_price'), cls: 'num', wide: true, cell: (item) => money(item.price) },
       { label: t('filament.barcode'), cls: 'nowrap', wide: true, cell: (item) => item.barcode || '—' }],
     // A roll typed in here can be duplicated: the roll form, filled in with this roll, makes one or more new ones.
     // A roll from Spoolman is Spoolman's to change (the server refuses it), and a new one is made there: all that is left here is the low-stock alert.
@@ -171,16 +179,17 @@ function resources() {
     fields: [
       { key: 'name', label: t('common.name'), type: 'text', required: true, placeholder: t('packaging.name_ph') },
       { key: 'price', label: t('packaging.price'), type: 'number', required: true, hint: t('packaging.price_hint') },
+      { key: 'stock', label: t('stock.on_hand'), type: 'stock' },
       { key: 'notes', label: t('common.notes'), type: 'textarea' },
     ],
     // An item can have a picture (a photo of the box or bag, or its logo): shown in the tile and the list, chosen in the form.
     image: '/api/packaging-images',
     card(item) {
-      return { icon: thumb(this.image, item), title: item.name, subtitle: item.notes || null, stats: [[t('packaging.per_piece'), eur(item.price)]] };
+      return { icon: thumb(this.image, item), title: item.name, subtitle: item.notes || null, stats: [[t('packaging.per_piece'), money(item.price)], [t('stock.on_hand'), stockCell(item)]] };
     },
     search: (item) => [item.name, item.notes],
-    sorts: [byName(), { key: 'price', label: t('sort.price'), value: (item) => Number(item.price) }],
-    columns: [nameColumn(() => null, (item) => thumb('/api/packaging-images', item)), { label: t('packaging.per_piece'), sort: 'price', cls: 'num strong', cell: (item) => eur(item.price) }],
+    sorts: [byName(), { key: 'price', label: t('sort.price'), value: (item) => Number(item.price) }, stockSort()],
+    columns: [nameColumn(() => null, (item) => thumb('/api/packaging-images', item)), { label: t('packaging.per_piece'), sort: 'price', cls: 'num', cell: (item) => money(item.price) }, stockColumn()],
   },
   onderdelen: catalogue('parts', '/api/parts', {
     title: t('parts.title'), empty: t('parts.empty'), intro: t('parts.intro'), name_ph: t('parts.name_ph'), unit: t('parts.unit'),
@@ -204,17 +213,17 @@ function resources() {
       const perHour = Number(item.purchase_price) / Number(item.lifetime_hours);
       return {
         title: item.name,
-        subtitle: t('printers.subtitle', { price: eur(item.purchase_price), hours: fmt(item.lifetime_hours, 0) }),
-        stats: [[t('printers.depreciation'), t('printers.per_hour', { price: eur(perHour) })], [t('printers.power_short'), `${fmt(item.power_kw, 3)} kW`]],
+        subtitle: t('printers.subtitle', { price: money(item.purchase_price), hours: fmt(item.lifetime_hours, 0) }),
+        stats: [[t('printers.depreciation'), t('printers.per_hour', { price: money(perHour) })], [t('printers.power_short'), `${fmt(item.power_kw, 3)} kW`]],
       };
     },
     search: (item) => [item.name, item.notes],
     sorts: [byName(), { key: 'price', label: t('printers.purchase_price'), value: (item) => Number(item.purchase_price) },
       { key: 'per_hour', label: t('printers.depreciation'), value: (item) => Number(item.purchase_price) / Number(item.lifetime_hours) }],
     columns: [nameColumn(),
-      { label: t('printers.purchase_price'), sort: 'price', cls: 'num', cell: (item) => eur(item.purchase_price) },
+      { label: t('printers.purchase_price'), sort: 'price', cls: 'num', cell: (item) => money(item.purchase_price) },
       { label: t('printers.lifetime'), cls: 'num', wide: true, cell: (item) => fmt(item.lifetime_hours, 0) },
-      { label: t('printers.depreciation'), sort: 'per_hour', cls: 'num strong', cell: (item) => t('printers.per_hour', { price: eur(Number(item.purchase_price) / Number(item.lifetime_hours)) }) },
+      { label: t('printers.depreciation'), sort: 'per_hour', cls: 'num strong', cell: (item) => t('printers.per_hour', { price: money(Number(item.purchase_price) / Number(item.lifetime_hours)) }) },
       { label: t('printers.power_short'), cls: 'num', wide: true, cell: (item) => `${fmt(item.power_kw, 3)} kW` }],
   },
   energie: {
@@ -228,13 +237,13 @@ function resources() {
     card(item) {
       return {
         title: item.name, badge: item.is_default ? t('energy.default') : null,
-        stats: [[t('energy.price_short'), t('energy.per_kwh', { price: eur(item.price_per_kwh) })]],
+        stats: [[t('energy.price_short'), t('energy.per_kwh', { price: money(item.price_per_kwh) })]],
       };
     },
     search: (item) => [item.name],
     sorts: [byName(), { key: 'price', label: t('energy.price_short'), value: (item) => Number(item.price_per_kwh) }],
     columns: [nameColumn((item) => (item.is_default ? h('span', { class: 'badge' }, t('energy.default')) : null)),
-      { label: t('energy.price_short'), sort: 'price', cls: 'num strong', cell: (item) => t('energy.per_kwh', { price: eur(item.price_per_kwh) }) }],
+      { label: t('energy.price_short'), sort: 'price', cls: 'num strong', cell: (item) => t('energy.per_kwh', { price: money(item.price_per_kwh) }) }],
     actions(item, reload) {
       if (item.is_default) return [];
       return [{ icon: 'star', label: t('energy.make_default'), onclick: async () => {
@@ -280,6 +289,7 @@ const norm = (v) => String(v || '').trim().toLowerCase();
 function toPayload(config, values) {
   const out = {};
   for (const f of config.fields) {
+    if (f.type === 'stock') continue;                                // never a total: the form sends the amount that was added (`stock_delta`)
     out[f.key] = f.type === 'number' ? num(values[f.key]) : (f.type === 'checkbox' ? !!values[f.key] : values[f.key]);
   }
   return out;
@@ -660,6 +670,40 @@ export function openForm(config, item, reload, { copyOf = null } = {}) {
     show();
     return h('div', { class: 'stack' }, field(t('packaging.image'), input, t('packaging.image_hint')), h('div', { class: 'row' }, preview, clear));
   }
+  // The stock of an item (packaging, part, accessory) is a fixed number that cannot be typed: what is on the shelf is changed by adding an amount to it
+  // (-10 to +50, a negative one writes off a mistake). *Toepassen* only changes what the form shows; it is written, as `stock_delta`, when the item is saved.
+  const STOCK_STEP = { min: -10, max: 50 };
+  const stockState = { base: Number(item?.stock || 0), pending: 0, step: 0 };
+  function stockField(f) {
+    const unit = () => (values.unit && values.unit !== 'stuks' ? ` ${values.unit === 'g' ? 'g' : values.unit}` : '');
+    const now = h('strong', { class: 'stock-now', id: 'f-stock', 'aria-live': 'polite' });
+    const note = h('p', { class: 'hint', hidden: true });
+    const amount = h('output', { class: 'stock-step', 'aria-live': 'polite', 'aria-label': t('stock.add_amount') });
+    const less = h('button', { class: 'btn small', type: 'button', 'aria-label': t('stock.less'), onclick: () => { stockState.step -= 1; draw(); } }, '−');
+    const more = h('button', { class: 'btn small', type: 'button', 'aria-label': t('stock.more'), onclick: () => { stockState.step += 1; draw(); } }, '+');
+    const apply = h('button', { class: 'btn small', type: 'button', onclick: () => {
+      stockState.pending += stockState.step;
+      stockState.step = 0;
+      values.stock_delta = String(stockState.pending);
+      dirty.add('stock_delta');
+      draw();
+    } }, t('stock.apply'));
+    function draw() {
+      const total = stockState.base + stockState.pending;
+      now.textContent = `${qty(total)}${unit()}`;
+      amount.textContent = `${stockState.step > 0 ? '+' : ''}${stockState.step}`;
+      less.disabled = stockState.step <= STOCK_STEP.min || total + stockState.step - 1 < 0;
+      more.disabled = stockState.step >= STOCK_STEP.max;
+      apply.disabled = stockState.step === 0;
+      note.hidden = stockState.pending === 0;
+      note.textContent = t('stock.unsaved', { n: `${stockState.pending > 0 ? '+' : ''}${stockState.pending}` });
+    }
+    draw();
+    return h('div', { class: 'field stock-field' }, h('label', { for: 'f-stock' }, f.label), h('div', { class: 'stock-row' }, now),
+      h('label', {}, t('stock.add_to')),
+      h('div', { class: 'row nowrap count-stepper' }, less, amount, more, apply),
+      h('p', { class: 'hint' }, item ? t('stock.hint') : t('stock.hint_new')), note);
+  }
   let savedId = item ? item.id : null;       // once a new item is made, a second try (the picture was refused) changes it instead of making another
 
   const inputs = config.fields.map((f) => {
@@ -671,6 +715,7 @@ export function openForm(config, item, reload, { copyOf = null } = {}) {
     if (f.type === 'haspelsync') {
       return serialField({ label: f.label, hint: f.hint, value: values[f.key] || '', onchange: (serial) => { values[f.key] = serial; dirty.add(f.key); } });
     }
+    if (f.type === 'stock') return stockField(f);
     if (f.type === 'checkbox') {
       const box = h('input', { type: 'checkbox', class: 'toggle', role: 'switch', checked: !!values[f.key],
         onchange: (e) => { values[f.key] = e.target.checked; dirty.add(f.key); } });
@@ -729,6 +774,7 @@ export function openForm(config, item, reload, { copyOf = null } = {}) {
       e.preventDefault();
       try {
         const payload = toPayload(config, values);
+        if (stockState.pending) payload.stock_delta = String(stockState.pending);
         if (config.id === 'filament' && !item) payload.spoolmandb_id = copyOf ? String(copyOf.spoolmandb_id || '') : sourceId();
         if (fresh && fromShop.filament_id) payload.library = { filament_id: fromShop.filament_id, refill: fromShop.refill };      // for "also add to the library"
         let passOn = [];
@@ -738,6 +784,8 @@ export function openForm(config, item, reload, { copyOf = null } = {}) {
           await api('PATCH', `${config.path}/${item.id}`, payload);
         } else if (savedId) await api('PATCH', `${config.path}/${savedId}`, payload);
         else savedId = (await api('POST', config.path, copyOf ? { ...payload, count: values.count } : payload))?.id || null;
+        stockState.base += stockState.pending;               // saved: a second try (the picture was refused) must not add it again
+        stockState.pending = 0;
         if (config.image && savedId) {
           if (picture.file) {
             const form = new FormData();
@@ -824,6 +872,23 @@ function stockView(reloadRolls) {
     return { ...g, rolls: here?.rolls || [], roll_count: here?.roll_count || 0, remaining_g: here?.remaining_g || '0', reserved_g: '0', available_g: here?.remaining_g || '0', low: false };
   };
   const bring = (roll) => view.setPin(pinOf(roll));
+  // Which roll sits in which slot of a printer: asked after the screen is open and never waited for (`amsPanel` tells when it knows), so the stock is drawn without it first.
+  let loaded = () => null;
+  let kinds = [];
+  const status = (kind) => {                                                    // what a kind has in it, for the status chips: the rolls in a printer count as open too
+    const g = scoped(kind);
+    const c = rollCounts(g, loaded);
+    return [c.ams ? 'ams' : null, c.open + c.ams ? 'open' : null, c.sealed ? 'sealed' : null, g.notify_low && g.low ? 'low' : null].filter(Boolean);
+  };
+  const panel = amsPanel({
+    onChange: (find) => { loaded = find; view.refresh(); },
+    onPick: ({ roll_id: rollId, spoolman_id: spoolmanId }) => {                // a slot was clicked: bring up the kind its roll is part of
+      for (const kind of kinds) {
+        const roll = kind.rolls.find((r) => (rollId ? r.id === rollId : spoolmanId != null && r.spoolman_id === spoolmanId));
+        if (roll) { view.setPin({ label: t('ams.pinned', { name: name(kind) }), ref: { rollId: roll.id } }); return; }
+      }
+      toast(t('ams.not_in_stock'));
+    } });
   const state = (g) => (!g.roll_count ? h('span', { class: 'badge muted' }, t('stock.sold_out_short')) : (g.notify_low && g.low ? h('span', { class: 'badge danger' }, t('stock.low_badge')) : null));
   const view = listView({
     id: 'stock', memory: filamentMemory, tilesClass: 'stock-grid',
@@ -831,6 +896,10 @@ function stockView(reloadRolls) {
       submit: labelSearch(bring) },
     pin: { match: (g, ref) => g.spool_ids.includes(ref.rollId) },
     filters: filamentFilters(),
+    chips: { label: t('stock.status'), all: t('stock.chip_all'),
+      options: () => [...(loaded.live ? [['ams', t('stock.chip_ams')]] : []), ['open', t('stock.chip_open')], ['sealed', t('stock.chip_sealed')], ['low', t('stock.chip_low')]],
+      value: status },
+    views: ['tiles', 'shelf', 'list'],
     sorts: [
       { key: 'name', label: t('sort.name'), value: (g) => spoolName(g, ' ') },
       { key: 'material', label: t('sort.material'), value: (g) => norm(g.material) || '~' },
@@ -840,14 +909,15 @@ function stockView(reloadRolls) {
     rowClass: (g) => (scoped(g).roll_count ? '' : 'archived'),
     columns: [
       { label: t('nav.filament'), sort: 'name', cls: 'main', cell: (g) => h('div', { class: 'cell-main' }, spoolIcon(colourOf(g), 28),
-        h('div', {}, h('span', { class: 'cell-title' }, name(g), state(scoped(g))), barcodeNote(g.barcodes || (g.barcode ? [g.barcode] : [])) ? h('div', { class: 'cell-sub muted' }, barcodeNote(g.barcodes || (g.barcode ? [g.barcode] : []))) : null)) },
+        h('div', {}, h('span', { class: 'cell-title' }, name(g), state(scoped(g)), amsLabel(scoped(g), loaded) ? h('span', { class: 'badge-ams' }, amsLabel(scoped(g), loaded)) : null), barcodeNote(g.barcodes || (g.barcode ? [g.barcode] : [])) ? h('div', { class: 'cell-sub muted' }, barcodeNote(g.barcodes || (g.barcode ? [g.barcode] : []))) : null)) },
       { label: t('sort.material'), sort: 'material', cell: (g) => g.material || '—' },
       { label: t('sort.rolls'), sort: 'rolls', cls: 'num', cell: (g) => String(scoped(g).roll_count) },
       { label: t('stock.per_roll_short'), wide: true, cls: 'muted', cell: (g) => (scoped(g).roll_count ? scoped(g).rolls.map((r) => `${fmt(r.remaining_g, 0)} g`).join(', ') : '—') },
       { label: t('sort.left'), sort: 'left', cls: 'num strong', cell: (g) => `${fmt(scoped(g).remaining_g, 0)} g` },
       { label: t('stock.reserved_short'), wide: true, cls: 'num muted', cell: (g) => (Number(scoped(g).reserved_g) > 0 ? `${fmt(scoped(g).reserved_g, 0)} g` : '—') },
       { label: t('stock.available_short'), wide: true, cls: 'num', cell: (g) => (Number(scoped(g).reserved_g) > 0 ? h('span', { class: Number(scoped(g).available_g) < 0 ? 'tile-reserved over' : '' }, `${fmt(scoped(g).available_g, 0)} g`) : '—') }],
-    tile: (g) => stockTile(scoped(g)),
+    tile: (g) => stockTile(scoped(g), loaded),
+    shelf: (g) => stockShelfRow(scoped(g), loaded),
     // Totals per material, of what is listed: they follow the search and the filters.
     summary(groups) {
       const materials = new Map();
@@ -865,10 +935,10 @@ function stockView(reloadRolls) {
     empty: `${t('filament.empty')} ${t('common.add_first')}`, noMatch: t('stock.none_match'),
   });
   async function load() {
-    try { view.setItems((await api('GET', '/api/spools/stock')).groups); } catch (e) { toast(e.message, 'error'); }
+    try { kinds = (await api('GET', '/api/spools/stock')).groups; view.setItems(kinds); } catch (e) { toast(e.message, 'error'); }
     reloadRolls?.();
   }
-  return { el: view.el, load, view };
+  return { el: h('div', { class: 'stock-page' }, panel, view.el), load, view };
 }
 
 export function resourceView(key, sub) {

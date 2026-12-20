@@ -11,7 +11,7 @@ from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 
 from flask import Blueprint, Response, g, jsonify, request
 
-from . import calc, customers, invoice_docs, invoice_logo, invoice_numbers, invoice_template, labels, preferences, reservations, webhooks
+from . import calc, customers, invoice_docs, invoice_logo, invoice_numbers, invoice_template, labels, preferences, reservations, stock_items, webhooks
 from .api import _serialise, boolean, number, text
 from .db import id_list, next_number
 from .http import ApiError, json_body, login_required, pool
@@ -19,10 +19,11 @@ from .i18n import L
 
 bp = Blueprint("orders", __name__, url_prefix="/api/orders")
 
-STATUSES = ("nieuw", "in_behandeling", "verwerkt", "verstuurd", "afgehandeld", "geannuleerd")
-OPEN_STATUSES = ("nieuw", "in_behandeling", "verwerkt")          # still to be sent: what "all open orders" means (the label of an order that is on its way is not needed)
+STATUSES = ("nieuw", "wacht_op_betaling", "in_behandeling", "verwerkt", "verstuurd", "afgehandeld", "geannuleerd")
+OPEN_STATUSES = reservations.OPEN          # the orders that are not printed and sent yet: what "all open orders" means, the same list that reserves filament
 MAX_LINES = 200
 CENT = Decimal("0.01")
+MIN_MARGIN = Decimal(-100)          # a line's margin may be negative: a discount (-100 % is free), e.g. for a customer who still gets a model's old price
 
 
 @bp.before_request
@@ -126,7 +127,7 @@ def _line(raw, n: int, rounding: str = "none") -> dict:
     has_base = raw.get("base_price") not in (None, "")
     if raw.get("cost_price") not in (None, ""):
         cost_price = _money(number("f.cost_price")(raw["cost_price"]))
-        margin_pct = _money(number("f.margin", maximum=1000)(raw.get("margin_pct") or 0))
+        margin_pct = _money(number("f.margin", minimum=MIN_MARGIN, maximum=1000)(raw.get("margin_pct") or 0))
         if has_base:
             base_price, line_rounding = _money(number("f.base_price")(raw["base_price"])), _rounding(raw.get("price_rounding"))
             unit_price = _price_on_base(base_price, margin_pct, line_rounding)
@@ -139,9 +140,24 @@ def _line(raw, n: int, rounding: str = "none") -> dict:
         unit_price = _money(number("f.unit_price")(raw.get("unit_price")))
     optional = boolean("f.optional")(raw["optional"]) if "optional" in raw else False
     packaging = boolean("f.packaging")(raw["packaging"]) if "packaging" in raw else False          # packaging material: in the total, never on the invoice
-    return {"project_id": project_id, "project_number": None, "optional": optional, "packaging": packaging, "description": text("f.description", max_len=200)(raw.get("description")),
+    stock_kind, stock_item_id = _stock_link(raw, n)
+    return {"project_id": project_id, "project_number": None, "optional": optional, "packaging": packaging, "stock_kind": stock_kind, "stock_item_id": stock_item_id, "description": text("f.description", max_len=200)(raw.get("description")),
             "quantity": int(quantity), "unit_price": unit_price, "vat_pct": vat_pct, "cost_price": cost_price, "margin_pct": margin_pct,
             "margin_pct_effective": effective, "base_price": base_price, "price_rounding": line_rounding}
+
+
+def _stock_link(raw: dict, n: int) -> tuple:
+    """The item of a price list a line is (`stock_kind` and `stock_item_id`), so saving the order takes it off the stock; ('', '') for a line that is none."""
+    kind, item = str(raw.get("stock_kind") or ""), str(raw.get("stock_item_id") or "")
+    if not kind and not item:
+        return "", ""
+    try:
+        item = str(uuid.UUID(item))
+    except ValueError:
+        raise ApiError(400, "err.order_line", n=n) from None
+    if kind not in stock_items.TABLES:
+        raise ApiError(400, "err.order_line", n=n)
+    return kind, item
 
 
 def _rounding(value) -> str:
@@ -195,10 +211,11 @@ def _write_lines(conn, order_id, lines: list) -> None:
         project_id = line["project_id"] if line["project_id"] in known else None   # a calculation that is gone is let go
         conn.execute(
             "INSERT INTO order_lines (order_id, position, project_id, project_number, description, quantity, unit_price, vat_pct, "
-            "cost_price, margin_pct, optional, packaging, base_price, price_rounding) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            "cost_price, margin_pct, optional, packaging, base_price, price_rounding, stock_kind, stock_item_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
             (order_id, position, project_id, known.get(project_id) if project_id else line.get("project_number"),
              line["description"], line["quantity"], line["unit_price"], line["vat_pct"], line.get("cost_price"), line.get("margin_pct"),
-             line["optional"], line["packaging"], line.get("base_price"), line.get("price_rounding")))
+             line["optional"], line["packaging"], line.get("base_price"), line.get("price_rounding"),
+             line.get("stock_kind", ""), line.get("stock_item_id", "")))
 
 
 def _lines_of(conn, order_ids: list, columns: str = "*") -> dict:
@@ -314,12 +331,26 @@ def totals():
     return jsonify({**compute_totals(lines), "priced_lines": [{"unit_price": str(l["unit_price"]), "margin_pct_effective": l["margin_pct_effective"]} for l in lines]})
 
 
+def _price_without_packaging(project) -> Decimal:
+    """The selling price (incl. VAT) of a calculation without its packaging, which is what an order starts from: the order has packaging lines of its own.
+    A calculation keeps its packaging out of the cost price and adds it to the selling price afterwards (`calc.calculate`), so its `sell_price_incl_vat`
+    is already that price. One saved before that (no `packaging_cost` in its totals) had the packaging inside the cost price and the margin on it: its
+    price is worked out again from the cost less the packaging, with the margin, VAT and rounding it has."""
+    totals = project["totals"]
+    packaging = Decimal(totals.get("subtotals", {}).get("packaging", "0"))
+    if packaging <= 0 or "packaging_cost" in totals:
+        return Decimal(totals["sell_price_incl_vat"])
+    price = calc.price_from_cost(Decimal(totals["cost_price"]) - packaging, Decimal(project["margin_pct"]), Decimal(project["vat_pct"]), project["price_rounding"])
+    return price["sell_price_incl_vat"]
+
+
 @bp.post("/model-basis")
 def model_basis():
     """The price a model's line in an order starts from: the selling price of the calculation (including VAT and the rounding the calculation
     has, as stored with it) minus what the accessories that become lines of their own cost on the order, so that the lines of a product add up to
     the price of the model. The browser sends the accessory lines as it will save them (`accessories`: lines like any other) and gets the
-    price back; it adds nothing up itself. `model_margin_pct` is the margin the calculation has, for a line from before this price was kept."""
+    price back; it adds nothing up itself. `model_margin_pct` is the margin the calculation has, for a line from before this price was kept. The packaging of the calculation is left out of that
+    price (`_price_without_packaging`): the order has its own."""
     body = json_body()
     raw = body.get("accessories", [])
     if not isinstance(raw, list) or len(raw) > MAX_LINES:
@@ -329,12 +360,12 @@ def model_basis():
     except ValueError:
         raise ApiError(400, "err.calc_not_found") from None
     with pool().read() as conn:
-        project = conn.execute("SELECT margin_pct, price_rounding, totals FROM projects WHERE id = %s", (project_id,)).fetchone()
+        project = conn.execute("SELECT margin_pct, vat_pct, price_rounding, totals FROM projects WHERE id = %s", (project_id,)).fetchone()
     if project is None:
         raise ApiError(404, "err.calc_not_found")
     accessories = [_line(line, n) for n, line in enumerate(raw, 1)]                 # priced as the order will price them: at cost, without a margin
     taken = sum((line["unit_price"] * line["quantity"] for line in accessories), Decimal(0))
-    base = max(Decimal(project["totals"]["sell_price_incl_vat"]) - taken, Decimal(0))
+    base = max(_price_without_packaging(project) - taken, Decimal(0))
     return jsonify({"base_price": str(_money(base)), "price_rounding": project["price_rounding"], "model_margin_pct": str(project["margin_pct"])})
 
 
@@ -398,6 +429,7 @@ def create_order():
                              (next_number(conn, "order"), *(values[f] for f in ORDER_FIELDS), values["customer_id"])).fetchone()     # an invoice date only exists once there is an invoice
         _write_lines(conn, order["id"], values["lines"])
         order, lines = _fetch(conn, order["id"])
+        stock_items.reconcile(conn, order["id"], order["status"], lines)
         webhooks.emit(conn, "order.created", _event(order, lines))
         covers = _covers(conn, lines)
     return jsonify(_present(order, lines, covers)), 201
@@ -416,10 +448,11 @@ def duplicate_order(order_id):
         fields = ("number", *ORDER_FIELDS, "customer_id")
         order = conn.execute(f"INSERT INTO orders ({', '.join(fields)}) VALUES ({', '.join(['%s'] * len(fields))}) RETURNING *",
                              (next_number(conn, "order"), *(values[f] for f in ORDER_FIELDS), source["customer_id"])).fetchone()
-        conn.execute("INSERT INTO order_lines (order_id, position, project_id, project_number, description, quantity, unit_price, vat_pct, cost_price, margin_pct, optional, packaging, base_price, price_rounding) "
-                     "SELECT %s, position, project_id, project_number, description, quantity, unit_price, vat_pct, cost_price, margin_pct, optional, packaging, base_price, price_rounding "
+        conn.execute("INSERT INTO order_lines (order_id, position, project_id, project_number, description, quantity, unit_price, vat_pct, cost_price, margin_pct, optional, packaging, base_price, price_rounding, stock_kind, stock_item_id) "
+                     "SELECT %s, position, project_id, project_number, description, quantity, unit_price, vat_pct, cost_price, margin_pct, optional, packaging, base_price, price_rounding, stock_kind, stock_item_id "
                      "FROM order_lines WHERE order_id = %s ORDER BY position", (order["id"], order_id))
         order, lines = _fetch(conn, order["id"])
+        stock_items.reconcile(conn, order["id"], order["status"], lines)
         webhooks.emit(conn, "order.created", _event(order, lines))
         covers = _covers(conn, lines)
     return jsonify(_present(order, lines, covers)), 201
@@ -490,6 +523,7 @@ def update_order(order_id):
         conn.execute("DELETE FROM order_lines WHERE order_id = %s", (order_id,))
         _write_lines(conn, order_id, values["lines"])
         order, lines = _fetch(conn, order_id)
+        stock_items.reconcile(conn, order_id, order["status"], lines)
         webhooks.emit(conn, "order.updated", _event(order, lines))
         if order["status"] != current["status"]:                     # the status can also change with the rest of the order
             webhooks.emit(conn, "order.status_changed", {**_event(order, lines), "previous_status": current["status"]})
@@ -507,6 +541,9 @@ def set_status(order_id):
         if before is None:
             raise ApiError(404, "err.order_not_found")
         conn.execute("UPDATE orders SET status = %s, updated_at = now() WHERE id = %s", (status, order_id))
+        if (before["status"] == "geannuleerd") != (status == "geannuleerd"):        # cancelling gives the items back, un-cancelling takes them again
+            order, lines = _fetch(conn, order_id)
+            stock_items.reconcile(conn, order_id, status, lines)
         if before["status"] != status:                               # setting it to what it was is not a change to report
             order, lines = _fetch(conn, order_id)
             webhooks.emit(conn, "order.status_changed", {**_event(order, lines), "previous_status": before["status"]})
@@ -516,6 +553,7 @@ def set_status(order_id):
 @bp.delete("/<uuid:order_id>")
 def delete_order(order_id):
     with pool().connection() as conn:
+        stock_items.release(conn, order_id)                          # what the order took goes back to the shelf before the order is gone
         row = conn.execute("DELETE FROM orders WHERE id = %s RETURNING id, number, status, invoice_number, invoice_date", (order_id,)).fetchone()
         if row is None:
             raise ApiError(404, "err.order_not_found")
@@ -554,7 +592,8 @@ def make_invoice(order_id):
         order, lines = _fetch(conn, order_id)
         if not invoice_docs.invoiced(lines):                            # nothing but packaging is nothing to put on an invoice
             raise ApiError(409, "invoice.no_lines")
-        business = preferences.shared(conn).get("business") or {}
+        shared = preferences.shared(conn)
+        business = {**(shared.get("business") or {}), "currency": shared.get("currency") or "EUR"}      # the invoice is written in the business's currency
         first = not order["invoice_number"]                          # the first time is the invoice being made; after that the same one, made again
         if first:
             today = date.today()

@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 
 from flask import Blueprint, g, jsonify, request
 
-from . import filament_groups, invoice_docs, invoice_numbers, labels, lowstock, preferences, push, reservations, stock
+from . import colour_codes, filament_groups, invoice_docs, invoice_numbers, labels, lowstock, preferences, push, reservations, stock, stock_items
 from .calc import PART_UNITS, ROUNDINGS, calculate
 from .db import id_list, next_number
 from .http import ApiError, config, json_body, login_required, pool, require_admin
@@ -274,6 +274,8 @@ LISTS: dict = {}                     # path -> rows(conn): what `GET /api/<path>
 
 
 def _register(path, table, fields, order):
+    kind = stock_items.PATHS.get(path)                          # packaging, parts and accessories keep a stock (`stock_items.py`)
+
     def rows(conn) -> list:
         if table == "filament_spools":                          # with the name of the group each roll is in (`filament_groups`)
             found = conn.execute(f"{filament_groups.SPOOLS_WITH_GROUP} ORDER BY s.archived, {order}").fetchall()
@@ -292,6 +294,11 @@ def _register(path, table, fields, order):
     def create():
         body = json_body()
         values = _validated(fields, body, partial=False)
+        delta = stock_items.delta_of(body.get("stock_delta")) if kind else None          # packaging, parts, accessories: how many there are to start with
+        if delta is not None and delta < 0:
+            raise ApiError(400, "err.stock_negative")
+        if delta is not None:
+            values["stock"] = delta
         group = filament_groups.clean(body.get("group"), required=False) if table == "filament_spools" else ""          # the name of a group, made when it is new
         # A roll may be added more than once (Dupliceren): `count` identical rolls, all or none, as many as a scanned delivery may hold.
         count = (optional_int("f.count", minimum=1, maximum=BULK_MAX_ROLLS)(body.get("count")) or 1) if table == "filament_spools" else 1
@@ -336,7 +343,8 @@ def _register(path, table, fields, order):
         values = _validated(fields, body, partial=True)
         moving = table == "filament_spools" and "group" in body          # the group is changed by `filament_groups.assign`, which also tells Spoolman
         group = filament_groups.clean(body.get("group"), required=False) if moving else ""
-        if not values and not moving:
+        delta = stock_items.delta_of(body.get("stock_delta")) if kind else None          # added to what is on the shelf, never a total
+        if not values and not moving and delta is None:
             raise ApiError(400, "err.nothing_to_change")
         sets = ", ".join(f"{k} = %s" for k in values)
         spoolman_on, bambu_on = _sources_in_use() if table == "filament_spools" else (False, False)
@@ -359,8 +367,10 @@ def _register(path, table, fields, order):
                 _refuse_taken_serial(conn, item_id, values.get("haspelsync_serial", ""))
             if values.get("is_default"):
                 conn.execute(f"UPDATE {table} SET is_default = false")
-            row = conn.execute(f"UPDATE {table} SET {sets} WHERE id = %s RETURNING *",
-                               (*values.values(), item_id)).fetchone()
+            row = (conn.execute(f"UPDATE {table} SET {sets} WHERE id = %s RETURNING *", (*values.values(), item_id)).fetchone() if values
+                   else conn.execute(f"SELECT * FROM {table} WHERE id = %s", (item_id,)).fetchone())
+            if row is not None and delta is not None:
+                row = stock_items.adjust(conn, kind, item_id, delta)
             if row is not None and table == "filament_spools":
                 row = filament_groups.named(conn, _share_notify(conn, row, explicit="notify_low" in values, creating=False))
         if row is None:
@@ -417,6 +427,7 @@ def _stock(conn) -> dict:
     groups = stock.groups(stock.fetch(conn))
     reservations.add_to_stock(conn, groups)               # what the open orders hold of each kind, and what is left after that
     _bambulab_ids(conn, groups)                           # the Bambu Lab ID of each kind: its rolls' own, else the library's
+    colour_codes.add_to_stock(conn, groups)               # its colour code: its rolls' own, else the library's or SpoolmanDB's (`colour_hex` stays what the rolls hold)
     limits = lowstock.settings(preferences.shared(conn))
     materials: dict[str, dict] = {}
     for g_ in groups:
@@ -430,6 +441,23 @@ def _stock(conn) -> dict:
         m["remaining_g"] += Decimal(g_["remaining_g"])
     return {"groups": groups, "materials": [{**m, "remaining_g": str(m["remaining_g"])}
                                             for m in sorted(materials.values(), key=lambda m: m["material"].lower())]}
+
+
+LOW_FILAMENT_G = Decimal(1000)                         # a kind of filament with less than a kilo on the shelf is "nearly out" on the stock overview
+
+
+@bp.get("/stock-overview")
+def stock_overview():
+    """The stock at a glance: the kinds of filament with less than a kilo left (`low_filament`, emptiest first) and, of packaging, parts and
+    accessories, exactly how many there are of each (`stock_items.overview`). Worked out here; the page only draws it."""
+    with pool().read() as conn:
+        groups = stock.groups(stock.fetch(conn))
+        reservations.add_to_stock(conn, groups)
+        _bambulab_ids(conn, groups)
+        low = sorted((g_ for g_ in groups if Decimal(g_["remaining_g"]) < LOW_FILAMENT_G), key=lambda g_: (Decimal(g_["remaining_g"]), str(g_["brand"]).lower()))
+        out = {"low_filament": low, "filament_kinds": len(groups), "limit_g": int(LOW_FILAMENT_G)}
+        out.update(stock_items.overview(conn))
+    return jsonify(out)
 
 
 @bp.get("/spools/stock")
@@ -655,6 +683,10 @@ def validated_preferences(body: dict) -> dict:
         if body["price_rounding"] not in ROUNDINGS:
             raise ApiError(400, "err.rounding")
         prefs["price_rounding"] = body["price_rounding"]
+    if "currency" in body:
+        if body["currency"] not in preferences.CURRENCIES:
+            raise ApiError(400, "err.currency")
+        prefs["currency"] = body["currency"]
     if "language" in body:
         if body["language"] not in LANGUAGES:
             raise ApiError(400, "err.language")

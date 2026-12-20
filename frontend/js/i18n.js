@@ -53,6 +53,15 @@ export function setLanguage(code, { remember = true } = {}) {
   return current;
 }
 
+let currency = 'EUR';
+export const getCurrency = () => currency;
+export const setCurrency = (code) => { currency = code || 'EUR'; };
+/** The sign a currency is written with here ("$", "€", "kr."): what the field labels of prices show. */
+export const currencySymbol = () => {
+  try { return new Intl.NumberFormat(getLocale(), { style: 'currency', currency, currencyDisplay: 'narrowSymbol' }).formatToParts(0).find((p) => p.type === 'currency').value; }
+  catch { return currency; }
+};
+
 const fill = (text, params) => text.replace(/\{(\w+)\}/g, (m, name) => (params && name in params ? String(params[name]) : m));
 
 export function t(key, params) {
@@ -66,7 +75,7 @@ export function t(key, params) {
     return catalog[key];
   };
   const text = pick(current) ?? pick(DEFAULT_LANGUAGE) ?? pick('nl');
-  return text === undefined ? key : fill(text, params);   // a missing key shows itself: visible, never blank
+  return text === undefined ? key : fill(text, text.includes('{currency}') ? { currency: currencySymbol(), ...params } : params);   // a missing key shows itself: visible, never blank
 }
 
 // Dates and times in the language of the screen.
