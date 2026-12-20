@@ -180,6 +180,8 @@ function notificationsCards(ctx) {
       const stock = await api('GET', '/api/spools/stock').catch(() => null);      // the materials there are, for their own thresholds
       const admin = ctx.user.role === 'admin';                            // a new version and the thresholds are the administrator's concern
       rows.push(
+        switchRow(t('notify.print_done'), t('notify.print_done_hint'), ctx.prefs.notify_print_done === true,
+          (on) => setPrefs({ notify_print_done: on })),
         admin ? switchRow(t('notify.release'), t('notify.release_hint'), ctx.prefs.notify_release !== false,
           (on) => setPrefs({ notify_release: on })) : null,
         ...(admin ? lowStockRows(ctx, stock, draw) : []),
