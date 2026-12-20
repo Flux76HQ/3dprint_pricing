@@ -23,11 +23,12 @@ import uuid
 import zipfile
 import zlib
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 
 from flask import Blueprint, Response, current_app, g, jsonify, request, send_file
 
-from . import ai_images, bambu_invoice, customers, filament_groups, filament_library, invoice_docs, invoice_logo, invoice_template, labels, listings, orders, packaging_images, preferences, printfile
+from . import ai_images, bambu_invoice, customers, filament_groups, filament_library, invoice_docs, invoice_logo, invoice_template, labels, listings, orders, packaging_images, preferences, printfile, stock_items
 from .api import BULK_MAX_ROLLS, RESOURCES, _project_fields, _serialise, _validated, stock_changed, validated_preferences
 from .http import ApiError, config, json_body, login_required, pool
 from .i18n import L, Localized, render, request_language
@@ -36,7 +37,7 @@ bp = Blueprint("backup", __name__, url_prefix="/api/backup")
 log = logging.getLogger(__name__)
 
 FORMAT = "printpricing-backup"
-FORMAT_VERSION = 11         # 11: the carrier's label kept on an order (an older release would lose it); 10: where a customer came from and their Marktplaats links (an older release would lose them); 9: what each Bambu Lab invoice that was read in brought (an older release would lose that record); 8: a model's price on an order line (`base_price`: an older release would price it from the cost and lose it); 7: the groups of rolls; 6: packaging lines on orders (an older release would list them on the invoice); 5: the filament library; 4: parts, accessories and optional order lines; 3: object descriptions, product images and the AI image model; 2: orders, the invoice template and calculation
+FORMAT_VERSION = 12         # 12: the stock of packaging, parts and accessories, and what each order took of it (an older release would lose it); 11: the carrier's label kept on an order (an older release would lose it); 10: where a customer came from and their Marktplaats links (an older release would lose them); 9: what each Bambu Lab invoice that was read in brought (an older release would lose that record); 8: a model's price on an order line (`base_price`: an older release would price it from the cost and lose it); 7: the groups of rolls; 6: packaging lines on orders (an older release would list them on the invoice); 5: the filament library; 4: parts, accessories and optional order lines; 3: object descriptions, product images and the AI image model; 2: orders, the invoice template and calculation
                             # numbers. A file of an older version still restores
 MAX_ROWS = 20_000
 MAX_USAGE_ROWS = 200_000                      # what the pictures cost: a row per picture, and there is no limit on writing them, so there is none on reading them that a real file could meet
@@ -50,6 +51,7 @@ STALE_MINUTES = 15                           # a restore that has not moved for 
 # (key in the file, key in api.RESOURCES) -- the order is the order of insertion
 SECTIONS = (("printers", "printers"), ("tariffs", "tariffs"), ("packaging", "packaging"), ("parts", "parts"),
             ("accessories", "accessories"), ("filament_library", "filament-library"), ("spools", "spools"))
+STOCK_SECTIONS = ("packaging", "parts", "accessories")      # the lists whose items keep a stock (`stock_items.py`)
 PROJECT_COLUMNS = ("id", "number", "name", "notes", "object_description", "image_text", "margin_pct", "vat_pct", "price_rounding", "data", "totals", "source_url",
                    "links", "file_refs", "file_id", "calc_files", "models", "stock_booked_at", "created_at", "updated_at")
 
@@ -110,7 +112,7 @@ def document(conn, user_id, include_files: bool) -> tuple[dict, list]:
     doc["preferences"] = preferences.load(conn, user_id)        # the person's own, and the business's on top
     for key, resource in SECTIONS:
         table, fields, _order = (*RESOURCES[resource][:2], None)
-        columns = ["id", *fields, *(["spoolman_id", "bambu_id"] if key == "spools" else []), "created_at"]   # the numbers keep a restored roll linked to its spool in Spoolman or the Bambu cloud
+        columns = ["id", *fields, *(["spoolman_id", "bambu_id"] if key == "spools" else []), *(["stock"] if key in STOCK_SECTIONS else []), "created_at"]   # the numbers keep a restored roll linked to its spool in Spoolman or the Bambu cloud
         rows = conn.execute(f"SELECT {', '.join(columns)} FROM {table} ORDER BY created_at, id").fetchall()
         doc[key] = [_serialise(r) for r in rows]
     placed = {str(r["id"]): r["name"] for r in conn.execute("SELECT s.id, g.name FROM filament_spools s JOIN filament_groups g ON g.id = s.group_id").fetchall()}
@@ -126,6 +128,8 @@ def document(conn, user_id, include_files: bool) -> tuple[dict, list]:
     doc["invoice_pdfs"] = [{"order_id": str(r["order_id"]), "invoice_number": r["invoice_number"],
                             "content_b64": base64.b64encode(bytes(r["content"])).decode("ascii")}
                            for r in conn.execute("SELECT order_id, invoice_number, content FROM invoice_pdfs ORDER BY created_at, order_id").fetchall()]
+    doc["stock_bookings"] = [{"order_id": str(r["order_id"]), "kind": r["kind"], "item_id": r["item_id"], "quantity": str(r["quantity"])}
+                             for r in conn.execute("SELECT order_id, kind, item_id, quantity FROM stock_bookings ORDER BY order_id, kind, item_id").fetchall()]
     doc["order_carrier_labels"] = [{"order_id": str(r["order_id"]), "filename": r["filename"], "content_b64": base64.b64encode(bytes(r["content"])).decode("ascii")}
                                    for r in conn.execute("SELECT order_id, filename, content FROM order_carrier_labels ORDER BY created_at, order_id").fetchall()]
     try:
@@ -235,7 +239,7 @@ def _export_orders(conn) -> list:
     lines = orders._lines_of(conn, [r["id"] for r in rows])
     for row in rows:
         item = _serialise(row)
-        item["lines"] = [_serialise({k: line[k] for k in ("project_id", "project_number", "description", "quantity", "unit_price", "vat_pct", "cost_price", "margin_pct", "optional", "packaging", "base_price", "price_rounding")})
+        item["lines"] = [_serialise({k: line[k] for k in ("project_id", "project_number", "description", "quantity", "unit_price", "vat_pct", "cost_price", "margin_pct", "optional", "packaging", "base_price", "price_rounding", "stock_kind", "stock_item_id")})
                          for line in lines[row["id"]]]
         out.append(item)
     return out
@@ -342,6 +346,7 @@ def _parse(doc, archive=None, progress=None) -> dict:
                     if group:
                         group = groups.setdefault(group.lower(), group)                      # a group the roll names is a group, listed or not
                 parsed.append({"id": _uuid(row.get("id") or uuid.uuid4(), key), "values": values, "group": group,
+                               "stock": (stock_items.delta_of(row.get("stock")) or Decimal(0)) if key in STOCK_SECTIONS else None,         # absent in an older file: none on the shelf
                                "created_at": _when(row.get("created_at"))})
             except (ApiError, Localized) as exc:
                 raise _row_error(key, n, exc) from None
@@ -390,6 +395,7 @@ def _parse(doc, archive=None, progress=None) -> dict:
     plan["orders"] = _parse_orders(doc)
     plan["customers"] = _parse_customers(doc, plan["orders"])
     plan["invoice_pdfs"] = _parse_invoice_pdfs(doc.get("invoice_pdfs"), plan["orders"])
+    plan["stock_bookings"] = _parse_stock_bookings(doc.get("stock_bookings"), plan["orders"], plan["sections"])
     plan["order_carrier_labels"] = _parse_carrier_labels(doc.get("order_carrier_labels"), plan["orders"])
     plan["template"] = _parse_template(doc.get("invoice_template"))
     plan["logo"] = _parse_logo(doc.get("invoice_logo"))
@@ -505,6 +511,32 @@ def _parse_invoice_pdfs(entries, parsed_orders: list) -> list:
         if numbers.get(order_id) and numbers[order_id] == entry.get("invoice_number") and order_id not in seen:
             seen.add(order_id)
             out.append({"order_id": order_id, "invoice_number": numbers[order_id], "content": content})
+    return out
+
+
+def _parse_stock_bookings(entries, parsed_orders: list, sections: dict) -> list:
+    """What each order has taken off the stock: absent in an older file (its orders then have taken nothing, and its items come back with the stock they were
+    saved with). Only an order and an item that are in the file count, so a file cannot make the shelf lie about something that is not there."""
+    if entries in (None, []):
+        return []
+    if not isinstance(entries, list):
+        raise _row_error("stock_bookings", 1, Localized("backup.bad_row_type"))
+    order_ids = {o["id"] for o in parsed_orders}
+    items = {kind: {item["id"] for item in sections[key][1]} for kind, key in (("packaging", "packaging"), ("part", "parts"), ("accessory", "accessories"))}
+    out, seen = [], set()
+    for n, entry in enumerate(entries, 1):
+        try:
+            if not isinstance(entry, dict) or entry.get("kind") not in items:
+                raise Localized("backup.bad_row_type")
+            order_id, item_id = _uuid(entry.get("order_id"), "stock_bookings"), _uuid(entry.get("item_id"), "stock_bookings")
+            quantity = stock_items.delta_of(entry.get("quantity"))
+            key = (order_id, entry["kind"], item_id)
+            if order_id not in order_ids or item_id not in items[entry["kind"]] or key in seen or quantity is None or quantity < 0:
+                continue
+            seen.add(key)
+            out.append({"order_id": order_id, "kind": entry["kind"], "item_id": item_id, "quantity": quantity})
+        except (ApiError, Localized) as exc:
+            raise _row_error("stock_bookings", n, exc) from None
     return out
 
 
@@ -1163,6 +1195,8 @@ def _write(plan: dict, archive, user_id, progress=None, job=None) -> None:
             for _key, (table, items) in plan["sections"].items():
                 for item in items:
                     values = {"id": item["id"], **item["values"]}
+                    if item.get("stock") is not None:
+                        values["stock"] = item["stock"]
                     if table == "filament_spools" and item["group"]:
                         values["group_id"] = group_ids[item["group"].lower()]
                     if item["created_at"]:
@@ -1231,6 +1265,9 @@ def _write(plan: dict, archive, user_id, progress=None, job=None) -> None:
             for pdf in plan["invoice_pdfs"]:
                 conn.execute("INSERT INTO invoice_pdfs (order_id, invoice_number, content, size_bytes) VALUES (%s, %s, %s, %s)",
                              (pdf["order_id"], pdf["invoice_number"], pdf["content"], len(pdf["content"])))
+            for booked in plan["stock_bookings"]:                    # (the old ones went with their orders too)
+                conn.execute("INSERT INTO stock_bookings (order_id, kind, item_id, quantity) VALUES (%s, %s, %s, %s)",
+                             (booked["order_id"], booked["kind"], str(booked["item_id"]), booked["quantity"]))
             for kept in plan["order_carrier_labels"]:                # (the old ones went with their orders: `DELETE FROM orders` cascades)
                 conn.execute("INSERT INTO order_carrier_labels (order_id, filename, content, size_bytes) VALUES (%s, %s, %s, %s)",
                              (kept["order_id"], kept["filename"], kept["content"], len(kept["content"])))

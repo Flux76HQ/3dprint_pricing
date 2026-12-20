@@ -29,20 +29,28 @@ function catalogue(id, path, text) {
       { key: 'name', label: t('common.name'), type: 'text', required: true, placeholder: text.name_ph },
       { key: 'unit', label: text.unit, type: 'select', options: UNIT_OPTIONS.map(([value, label]) => [value, t(label)]) },
       { key: 'price', label: text.price, type: 'number', required: true, hint: text.price_hint },
+      { key: 'stock', label: t('stock.on_hand'), type: 'stock' },
       { key: 'notes', label: t('common.notes'), type: 'textarea' },
     ],
     card(item) {
-      return { title: item.name, subtitle: item.notes || null, stats: [[t(UNIT_PRICE[item.unit] || UNIT_PRICE.stuks), eur(item.price)]] };
+      return { title: item.name, subtitle: item.notes || null, stats: [[t(UNIT_PRICE[item.unit] || UNIT_PRICE.stuks), eur(item.price)], [t('stock.on_hand'), stockCell(item)]] };
     },
     search: (item) => [item.name, item.notes],
-    sorts: [byName(), { key: 'price', label: t('sort.price'), value: (item) => Number(item.price) }, { key: 'unit', label: text.unit, value: (item) => unitName(item.unit) }],
+    sorts: [byName(), { key: 'price', label: t('sort.price'), value: (item) => Number(item.price) }, stockSort(), { key: 'unit', label: text.unit, value: (item) => unitName(item.unit) }],
     columns: [nameColumn(),
       { label: text.unit, sort: 'unit', cell: (item) => unitName(item.unit) },
+      stockColumn(),
       { label: text.price, sort: 'price', cls: 'num strong', cell: (item) => eur(item.price) }],
   };
 }
 
 // What every list of things with a name shares: the order by name, and the first column (the name, with the notes under it).
+/** A quantity of stock without trailing zeros ("12", "2.5"). */
+const qty = (v) => String(Math.round(Number(v || 0) * 1000) / 1000);
+/** The stock of an item in a list: a number, red when there is none (or less: an order can take more than there is). */
+const stockCell = (item) => h('span', { class: Number(item.stock) <= 0 ? 'stock-out' : '' }, qty(item.stock));
+const stockColumn = () => ({ label: t('stock.on_hand'), sort: 'stock', cls: 'num strong', cell: stockCell });
+const stockSort = () => ({ key: 'stock', label: t('stock.on_hand'), value: (item) => Number(item.stock || 0) });
 const unitName = (unit) => t((UNIT_OPTIONS.find(([value]) => value === unit) || UNIT_OPTIONS[0])[1]);
 const byName = () => ({ key: 'name', label: t('sort.name'), value: (item) => item.name });
 const nameColumn = (badge = () => null, lead = () => null) => ({ label: t('common.name'), sort: 'name', cls: 'main', cell: (item) => h('div', { class: 'cell-main' }, lead(item),
@@ -171,16 +179,17 @@ function resources() {
     fields: [
       { key: 'name', label: t('common.name'), type: 'text', required: true, placeholder: t('packaging.name_ph') },
       { key: 'price', label: t('packaging.price'), type: 'number', required: true, hint: t('packaging.price_hint') },
+      { key: 'stock', label: t('stock.on_hand'), type: 'stock' },
       { key: 'notes', label: t('common.notes'), type: 'textarea' },
     ],
     // An item can have a picture (a photo of the box or bag, or its logo): shown in the tile and the list, chosen in the form.
     image: '/api/packaging-images',
     card(item) {
-      return { icon: thumb(this.image, item), title: item.name, subtitle: item.notes || null, stats: [[t('packaging.per_piece'), eur(item.price)]] };
+      return { icon: thumb(this.image, item), title: item.name, subtitle: item.notes || null, stats: [[t('packaging.per_piece'), eur(item.price)], [t('stock.on_hand'), stockCell(item)]] };
     },
     search: (item) => [item.name, item.notes],
-    sorts: [byName(), { key: 'price', label: t('sort.price'), value: (item) => Number(item.price) }],
-    columns: [nameColumn(() => null, (item) => thumb('/api/packaging-images', item)), { label: t('packaging.per_piece'), sort: 'price', cls: 'num strong', cell: (item) => eur(item.price) }],
+    sorts: [byName(), { key: 'price', label: t('sort.price'), value: (item) => Number(item.price) }, stockSort()],
+    columns: [nameColumn(() => null, (item) => thumb('/api/packaging-images', item)), { label: t('packaging.per_piece'), sort: 'price', cls: 'num', cell: (item) => eur(item.price) }, stockColumn()],
   },
   onderdelen: catalogue('parts', '/api/parts', {
     title: t('parts.title'), empty: t('parts.empty'), intro: t('parts.intro'), name_ph: t('parts.name_ph'), unit: t('parts.unit'),
@@ -280,6 +289,7 @@ const norm = (v) => String(v || '').trim().toLowerCase();
 function toPayload(config, values) {
   const out = {};
   for (const f of config.fields) {
+    if (f.type === 'stock') continue;                                // never a total: the form sends the amount that was added (`stock_delta`)
     out[f.key] = f.type === 'number' ? num(values[f.key]) : (f.type === 'checkbox' ? !!values[f.key] : values[f.key]);
   }
   return out;
@@ -660,6 +670,40 @@ export function openForm(config, item, reload, { copyOf = null } = {}) {
     show();
     return h('div', { class: 'stack' }, field(t('packaging.image'), input, t('packaging.image_hint')), h('div', { class: 'row' }, preview, clear));
   }
+  // The stock of an item (packaging, part, accessory) is a fixed number that cannot be typed: what is on the shelf is changed by adding an amount to it
+  // (-10 to +50, a negative one writes off a mistake). *Toepassen* only changes what the form shows; it is written, as `stock_delta`, when the item is saved.
+  const STOCK_STEP = { min: -10, max: 50 };
+  const stockState = { base: Number(item?.stock || 0), pending: 0, step: 0 };
+  function stockField(f) {
+    const unit = () => (values.unit && values.unit !== 'stuks' ? ` ${values.unit === 'g' ? 'g' : values.unit}` : '');
+    const now = h('strong', { class: 'stock-now', id: 'f-stock', 'aria-live': 'polite' });
+    const note = h('p', { class: 'hint', hidden: true });
+    const amount = h('output', { class: 'stock-step', 'aria-live': 'polite', 'aria-label': t('stock.add_amount') });
+    const less = h('button', { class: 'btn small', type: 'button', 'aria-label': t('stock.less'), onclick: () => { stockState.step -= 1; draw(); } }, '−');
+    const more = h('button', { class: 'btn small', type: 'button', 'aria-label': t('stock.more'), onclick: () => { stockState.step += 1; draw(); } }, '+');
+    const apply = h('button', { class: 'btn small', type: 'button', onclick: () => {
+      stockState.pending += stockState.step;
+      stockState.step = 0;
+      values.stock_delta = String(stockState.pending);
+      dirty.add('stock_delta');
+      draw();
+    } }, t('stock.apply'));
+    function draw() {
+      const total = stockState.base + stockState.pending;
+      now.textContent = `${qty(total)}${unit()}`;
+      amount.textContent = `${stockState.step > 0 ? '+' : ''}${stockState.step}`;
+      less.disabled = stockState.step <= STOCK_STEP.min || total + stockState.step - 1 < 0;
+      more.disabled = stockState.step >= STOCK_STEP.max;
+      apply.disabled = stockState.step === 0;
+      note.hidden = stockState.pending === 0;
+      note.textContent = t('stock.unsaved', { n: `${stockState.pending > 0 ? '+' : ''}${stockState.pending}` });
+    }
+    draw();
+    return h('div', { class: 'field stock-field' }, h('label', { for: 'f-stock' }, f.label), h('div', { class: 'stock-row' }, now),
+      h('label', {}, t('stock.add_to')),
+      h('div', { class: 'row nowrap count-stepper' }, less, amount, more, apply),
+      h('p', { class: 'hint' }, item ? t('stock.hint') : t('stock.hint_new')), note);
+  }
   let savedId = item ? item.id : null;       // once a new item is made, a second try (the picture was refused) changes it instead of making another
 
   const inputs = config.fields.map((f) => {
@@ -671,6 +715,7 @@ export function openForm(config, item, reload, { copyOf = null } = {}) {
     if (f.type === 'haspelsync') {
       return serialField({ label: f.label, hint: f.hint, value: values[f.key] || '', onchange: (serial) => { values[f.key] = serial; dirty.add(f.key); } });
     }
+    if (f.type === 'stock') return stockField(f);
     if (f.type === 'checkbox') {
       const box = h('input', { type: 'checkbox', class: 'toggle', role: 'switch', checked: !!values[f.key],
         onchange: (e) => { values[f.key] = e.target.checked; dirty.add(f.key); } });
@@ -729,6 +774,7 @@ export function openForm(config, item, reload, { copyOf = null } = {}) {
       e.preventDefault();
       try {
         const payload = toPayload(config, values);
+        if (stockState.pending) payload.stock_delta = String(stockState.pending);
         if (config.id === 'filament' && !item) payload.spoolmandb_id = copyOf ? String(copyOf.spoolmandb_id || '') : sourceId();
         if (fresh && fromShop.filament_id) payload.library = { filament_id: fromShop.filament_id, refill: fromShop.refill };      // for "also add to the library"
         let passOn = [];
@@ -738,6 +784,8 @@ export function openForm(config, item, reload, { copyOf = null } = {}) {
           await api('PATCH', `${config.path}/${item.id}`, payload);
         } else if (savedId) await api('PATCH', `${config.path}/${savedId}`, payload);
         else savedId = (await api('POST', config.path, copyOf ? { ...payload, count: values.count } : payload))?.id || null;
+        stockState.base += stockState.pending;               // saved: a second try (the picture was refused) must not add it again
+        stockState.pending = 0;
         if (config.image && savedId) {
           if (picture.file) {
             const form = new FormData();

@@ -171,6 +171,7 @@ function fromSaved(order) {
     email: order.email, phone: order.phone, notes: order.notes, invoice_number: order.invoice_number, invoice_date: str(order.invoice_date), has_invoice_pdf: !!order.has_invoice_pdf,
     lines: order.lines.map((l) => ({ project_id: l.project_id, project_number: l.project_number, description: l.description,
       quantity: str(l.quantity), unit_price: str(l.unit_price), vat_pct: str(Number(l.vat_pct)), optional: !!l.optional, packaging: !!l.packaging,
+      stock_kind: l.stock_kind || '', stock_item_id: l.stock_item_id || '',          // the item of a price list this line is: saving the order takes it off the stock
       cover_image_id: l.cover_image_id || null,
       // a line made from a model starts from the model's selling price (`base_price`, with the rounding the model had) and its margin is an extra on top of that
       base_price: l.base_price == null ? null : str(l.base_price), price_rounding: l.price_rounding || null,
@@ -217,6 +218,7 @@ function buildEditor(order, navigate, ctx) {
   });
   function linePayload(l) {
     return { project_id: l.project_id, description: l.description, quantity: parseNum(l.quantity), vat_pct: parseNum(l.vat_pct), optional: !!l.optional, packaging: !!l.packaging,
+      ...(l.stock_kind && l.stock_item_id ? { stock_kind: l.stock_kind, stock_item_id: l.stock_item_id } : {}),
       ...(l.cost_price == null ? { unit_price: parseNum(l.unit_price) } : { cost_price: parseNum(l.cost_price), margin_pct: parseNum(l.margin_pct) }),
       ...(l.base_price == null ? {} : { base_price: parseNum(l.base_price), price_rounding: l.price_rounding || 'none' }) };
   }
@@ -358,7 +360,8 @@ function buildEditor(order, navigate, ctx) {
       const whole = x.unit === 'stuks' && Number.isInteger(qty) && qty >= 1 && qty <= 100000 && Math.round(price * 100) / 100 === price;
       return { project_id: p.id, project_number: p.number, optional: true, quantity: whole ? String(qty) : '1', unit_price: '',
         description: whole ? x.label : `${x.label} (${fmt(qty)} ${UNIT_SHORT[x.unit] || x.unit})`,
-        cost_price: String(whole ? price : x.cost), margin_pct: '0', vat_pct: str(Number(p.vat_pct)) };
+        cost_price: String(whole ? price : x.cost), margin_pct: '0', vat_pct: str(Number(p.vat_pct)),
+        ...(whole && x.accessory_id ? { stock_kind: 'accessory', stock_item_id: x.accessory_id } : {}) };      // an accessory counted in pieces comes off the stock of that accessory
     })];
   }
 
@@ -402,9 +405,9 @@ function buildEditor(order, navigate, ctx) {
   // the server leaves it out). Both are at cost price
   // with margin 0. Choosing the same one again adds one more of it.
   const CATALOGUES = {
-    accessory: { path: '/api/accessories', optional: true, per: 'orders.accessory_per', title: 'orders.add_accessory', hint: 'orders.add_accessory_hint',
+    accessory: { path: '/api/accessories', optional: true, stock: 'accessory', per: 'orders.accessory_per', title: 'orders.add_accessory', hint: 'orders.add_accessory_hint',
       search: 'orders.search_accessories', placeholder: 'orders.search_accessories_ph', none: 'orders.no_accessories', noMatch: 'orders.no_accessories_match' },
-    packaging: { path: '/api/packaging', optional: false, packaging: true, per: 'orders.packaging_per', title: 'orders.add_packaging', hint: 'orders.add_packaging_hint',
+    packaging: { path: '/api/packaging', optional: false, packaging: true, stock: 'packaging', per: 'orders.packaging_per', title: 'orders.add_packaging', hint: 'orders.add_packaging_hint',
       search: 'orders.search_packaging', placeholder: 'orders.search_packaging_ph', none: 'orders.no_packaging', noMatch: 'orders.no_packaging_match' },
   };
   async function pickItem(kind) {
@@ -420,10 +423,10 @@ function buildEditor(order, navigate, ctx) {
       const q = search.value.trim().toLowerCase();
       const found = items.filter((a) => !q || a.name.toLowerCase().includes(q));
       results.replaceChildren(...(found.length ? found.map((a) => h('li', {}, h('button', { class: 'btn picker-item', type: 'button', onclick: () => {
-        const existing = state.lines.find((l) => !l.project_id && !!l.optional === c.optional && !!l.packaging === !!c.packaging && l.description === describe(a) && Number(l.cost_price) === Number(a.price));
+        const existing = state.lines.find((l) => !l.project_id && !!l.optional === c.optional && !!l.packaging === !!c.packaging && l.description === describe(a) && Number(l.cost_price) === Number(a.price) && (l.stock_item_id || '') === a.id);
         if (existing) existing.quantity = String(Math.floor(parseNum(existing.quantity)) + 1);
         else state.lines.push({ project_id: null, project_number: null, optional: c.optional, packaging: !!c.packaging, description: describe(a), quantity: '1', unit_price: '', cost_price: str(Number(a.price)),
-          margin_pct: '0', vat_pct: defaultVat });
+          margin_pct: '0', vat_pct: defaultVat, stock_kind: c.stock, stock_item_id: a.id });
         added.set(a.id, (added.get(a.id) || 0) + 1);
         touch(); drawLines(); draw();
       } }, h('span', { class: 'grow' }, a.name), added.has(a.id) ? h('span', { class: 'muted' }, `+${added.get(a.id)}`) : null,
