@@ -387,6 +387,7 @@
  "label.customer_number": "Customer number {number}",
  "label.err_carrier_big": "This label is too big (at most {max} MB).",
  "label.err_batch_max": "That is too many labels for one PDF: at most {max}. Choose fewer orders.",
+ "label.err_batch_items": "The list of labels is not valid: every label needs an order and a kind (own label or the carrier's label).",
  "label.err_batch_none": "There are no orders to make labels for.",
  "label.err_carrier_encrypted": "A protected PDF file cannot be used as a label.",
  "label.err_carrier_none": "This order has no carrier label yet.",

@@ -387,6 +387,7 @@
  "label.customer_number": "Klantnummer {number}",
  "label.err_carrier_big": "Dit label is te groot (maximaal {max} MB).",
  "label.err_batch_max": "Dat zijn te veel labels voor één PDF: hoogstens {max}. Kies minder bestellingen.",
+ "label.err_batch_items": "De lijst met labels is niet geldig: elk label heeft een bestelling en een soort (eigen label of label van de vervoerder).",
  "label.err_batch_none": "Er zijn geen bestellingen om labels voor te maken.",
  "label.err_carrier_encrypted": "Een beveiligd PDF-bestand kan niet als label dienen.",
  "label.err_carrier_none": "Deze bestelling heeft nog geen label van de vervoerder.",

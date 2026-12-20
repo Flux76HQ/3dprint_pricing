@@ -20,7 +20,6 @@ from .i18n import L
 bp = Blueprint("orders", __name__, url_prefix="/api/orders")
 
 STATUSES = ("nieuw", "wacht_op_betaling", "in_behandeling", "verwerkt", "verstuurd", "afgehandeld", "geannuleerd")
-OPEN_STATUSES = reservations.OPEN          # the orders that are not printed and sent yet: what "all open orders" means, the same list that reserves filament
 MAX_LINES = 200
 CENT = Decimal("0.01")
 MIN_MARGIN = Decimal(-100)          # a line's margin may be negative: a discount (-100 % is free), e.g. for a customer who still gets a model's old price
@@ -310,11 +309,12 @@ def list_orders():
         orders = conn.execute(sql, params).fetchall()
         lines = _lines_of(conn, [o["id"] for o in orders], "order_id, quantity, unit_price, vat_pct")
         short = reservations.shortages(conn)          # over all open orders, whatever the filter: they hold filament that the listed ones need
+        with_carrier = {r["order_id"] for r in conn.execute("SELECT order_id FROM order_carrier_labels").fetchall()}       # for the label dialog: which orders have the carrier's label
     out = []
     for order in orders:
         totals = compute_totals(lines[order["id"]])
         item = _serialise(order)
-        item.update(line_count=len(lines[order["id"]]), total=totals["total"], filament_short=short.get(order["id"], []))
+        item.update(line_count=len(lines[order["id"]]), total=totals["total"], filament_short=short.get(order["id"], []), has_carrier_label=order["id"] in with_carrier)
         out.append(item)
     return jsonify(out)
 
@@ -663,24 +663,54 @@ def get_label(order_id):
     return Response(content, mimetype="application/pdf", headers={"Content-Disposition": f'attachment; filename="Label-{order["number"]}.pdf"'})
 
 
-@bp.get("/labels")
-def get_labels():
-    """The labels of all the open orders (or of the statuses in `?status=nieuw,verwerkt`) in one PDF, oldest order first: the same sheet and drawing as
-    the label of one order, but the labels fill the places of the sheet one after the other from `?slot=` (default 1) and a new page starts when the sheet is
-    full. `X-Label-Count` says how many labels there are, so the screen can move the place on. Like a single label it says what the orders say now and is
-    not kept. An order with a carrier's label gets its own label here too: the carrier's one is printed from the order, one at a time."""
-    raw = request.args.get("status", "").strip()
-    statuses = tuple(dict.fromkeys(part.strip() for part in raw.split(",") if part.strip())) if raw else OPEN_STATUSES
-    if any(status not in STATUSES for status in statuses):
-        raise ApiError(400, "err.order_status")
+@bp.post("/labels")
+def make_labels():
+    """The labels of the orders the screen picked, in one PDF. The body is `{template, slot, items}`, `items` a list of `{order_id, kind}` in the order they
+    are printed, `kind` being `own` (the label drawn from the order) or `carrier` (the carrier's label kept on it); an order that wants both is two items.
+    The labels fill the places of the sheet one after the other from `slot` (default 1) and a new page starts when the sheet is full. `X-Label-Count` says how
+    many labels there are, so the screen can move the place on. Like a single label it says what the orders say now and is not kept. A list in a body, not
+    in the address: two hundred ids do not fit in a request line."""
+    body = json_body()
+    raw = body.get("items")
+    if not isinstance(raw, list):
+        raise ApiError(400, "label.err_batch_items")
+    if len(raw) > labels.MAX_BATCH:
+        raise ApiError(400, "label.err_batch_max", max=labels.MAX_BATCH)
+    wanted = []
+    for item in raw:
+        kind = item.get("kind") if isinstance(item, dict) else None
+        try:
+            order_id = uuid.UUID(str(item.get("order_id"))) if isinstance(item, dict) else None
+        except ValueError:
+            order_id = None
+        if order_id is None or kind not in ("own", "carrier"):
+            raise ApiError(400, "label.err_batch_items")
+        wanted.append((order_id, kind))
+    try:
+        slot = int(body.get("slot", 1))
+    except (TypeError, ValueError):
+        slot = 0                                                     # not a place on any sheet: the render refuses it with the number of places there are
+    items = []
     with pool().read() as conn:
-        orders = conn.execute(f"SELECT * FROM orders WHERE status IN ({', '.join(['%s'] * len(statuses))}) ORDER BY number", statuses).fetchall()
         shared = preferences.shared(conn)
         logo = invoice_logo.load(conn)
-    template, slot = _label_choice(shared)
-    content = labels.render_batch(orders, shared.get("business") or {}, logo, template, slot)
+        template = next((t for t in shared.get("label_templates") or [] if t.get("id") == str(body.get("template", "")).strip().lower()), None)
+        if template is None:
+            raise ApiError(404, "label.err_no_template")
+        for order_id, kind in wanted:
+            order = conn.execute("SELECT * FROM orders WHERE id = %s", (order_id,)).fetchone()
+            if order is None:
+                raise ApiError(404, "err.order_not_found")
+            if kind == "own":
+                items.append((order, None))
+                continue
+            row = conn.execute("SELECT content FROM order_carrier_labels WHERE order_id = %s", (order_id,)).fetchone()
+            if row is None:
+                raise ApiError(404, "label.err_carrier_none")
+            items.append((order, bytes(row["content"])))
+    content = labels.render_batch(items, shared.get("business") or {}, logo, template, slot)
     return Response(content, mimetype="application/pdf", headers={"Content-Disposition": f'attachment; filename="Labels-{date.today().isoformat()}.pdf"',
-                                                                     "X-Label-Count": str(len(orders))})
+                                                                     "X-Label-Count": str(len(items))})
 
 
 # --- the carrier's label ------------------------------------------------------------------------------------------

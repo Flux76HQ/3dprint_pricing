@@ -5,7 +5,7 @@ Two things are chosen, and both are a list that grows by one entry (never by a c
 * a **sheet** (`FORMATS`): the paper the labels are printed on and where each label sits on it. A4 and Letter, each with 1, 2, 4, 6 or 8 labels (`_grid`);
   another is one more `Sheet` here. The PDF of **one** order is a whole sheet with one label on it, in the place the person picks (`slot`, counted
   from 1 in the order the sheet lists them), so a half-used sheet can go through the printer again. `render_batch` makes the labels of **several**
-  orders in one PDF: they fill the places one after another from the one the person picks, and a new page starts when the sheet is full.
+  orders (and their carrier's labels) in one PDF: they fill the places one after another from the one the person picks, and a new page starts when the sheet is full.
 * a **layout** (`LAYOUTS`): what is drawn inside one label. A layout is a function that draws into the box it is given (`Box`, in points) and never
   knows which sheet it is on, so every layout works on every sheet, whatever the size of its labels.
 
@@ -368,31 +368,49 @@ def render(order: dict, business: dict, logo: "dict | None", template: dict, slo
 MAX_BATCH = 200                # the most labels in one PDF: an order is one row, so this is only a guard against a request that would take the server minutes
 
 
-def render_batch(orders: list, business: dict, logo: "dict | None", template: dict, first_slot: int) -> bytes:
-    """The labels of all these orders, in this order, in one PDF with as many pages of the template's sheet as it takes. The first label goes in place
-    `first_slot` of the first page (a half-used sheet), the next ones in the places after it, and a new page starts when the places of the sheet are used up;
-    the places before `first_slot` stay empty, on the first page only. The same drawing as `render`, so one order's label is the same whether it comes alone
-    or in a batch."""
+def render_batch(items: list, business: dict, logo: "dict | None", template: dict, first_slot: int) -> bytes:
+    """The labels of all these items, in this order, in one PDF with as many pages of the template's sheet as it takes. An item is `(order, carrier)`:
+    `carrier` None makes the order's own label, drawn as `render` draws it, and a carrier's label (bytes, as `carrier_clean` keeps it) is placed as
+    `render_carrier` places it; an order that wants both is two items. The first label goes in place `first_slot` of the first page (a half-used sheet), the
+    next ones in the places after it, and a new page starts when the places of the sheet are used up; the places before `first_slot` stay empty, on the first
+    page only. A label is the same whether it comes alone or in a batch."""
     sheet, draw = _sheet_and_layout(template)
     if not 1 <= first_slot <= len(sheet.slots):
         raise ApiError(400, "label.err_slot", max=len(sheet.slots))
-    if not orders:
+    if not items:
         raise ApiError(404, "label.err_batch_none")
-    if len(orders) > MAX_BATCH:
+    if len(items) > MAX_BATCH:
         raise ApiError(400, "label.err_batch_max", max=MAX_BATCH)
     buffer = BytesIO()
     canvas = Canvas(buffer, pagesize=(sheet.page_mm[0] * mm, sheet.page_mm[1] * mm), pageCompression=1)
     lang = invoice_docs.invoice_language(business)
-    canvas.setTitle(translate(lang, "label.title_batch", count=len(orders)))
+    canvas.setTitle(translate(lang, "label.title_batch", count=len(items)))
     canvas.setAuthor(_one_line(business.get("name")))
-    for index, order in enumerate(orders, start=first_slot - 1):
-        place = index % len(sheet.slots)
+    carriers = []                                                           # (page, place, content): put on the pages once those are made
+    for index, (order, carrier) in enumerate(items, start=first_slot - 1):
+        page, place = divmod(index, len(sheet.slots))
         if place == 0 and index:                                            # the places are used up: the next label starts a new sheet
             canvas.showPage()
-        draw(canvas, _box(sheet, place + 1), label_data(order, business, logo, template.get("fields")))
+        if carrier is None:
+            draw(canvas, _box(sheet, place + 1), label_data(order, business, logo, template.get("fields")))
+        else:
+            carriers.append((page, place + 1, carrier))
     canvas.showPage()
     canvas.save()
-    return buffer.getvalue()
+    if not carriers:
+        return buffer.getvalue()
+    try:
+        writer = PdfWriter(clone_from=PdfReader(BytesIO(buffer.getvalue())))
+        for page, place, content in carriers:
+            _merge_carrier(writer.pages[page], _box(sheet, place), content)
+        writer.add_metadata({"/Title": translate(lang, "label.title_batch", count=len(items)), "/Author": _one_line(business.get("name"))})
+        out = BytesIO()
+        writer.write(out)
+    except ApiError:
+        raise
+    except Exception:                                                       # what is kept was checked when it was kept: a row that cannot be read is damaged
+        raise ApiError(422, "label.err_carrier_pdf") from None
+    return out.getvalue()
 
 
 def next_slot(sheet_id: str, first_slot: int, count: int) -> int:
@@ -449,6 +467,17 @@ def carrier_clean(content: bytes) -> bytes:
     return out.getvalue()
 
 
+def _merge_carrier(sheet_page, box: Box, content: bytes) -> None:
+    """Put the page of a carrier's label on `sheet_page`, as large as fits in `box` with `CARRIER_MARGIN` round it, never stretched, and centred."""
+    page = PdfReader(BytesIO(content)).pages[0]
+    left, bottom = float(page.mediabox.left), float(page.mediabox.bottom)
+    width, height = float(page.mediabox.width), float(page.mediabox.height)
+    margin = min(CARRIER_MARGIN, min(box.width, box.height) / 10)
+    scale = min((box.width - 2 * margin) / width, (box.height - 2 * margin) / height)
+    sheet_page.merge_transformed_page(page, Transformation().translate(-left, -bottom).scale(scale, scale).translate(
+        box.x + (box.width - width * scale) / 2, box.y + (box.height - height * scale) / 2))
+
+
 def render_carrier(order: dict, business: dict, content: bytes, template: dict, slot: int) -> bytes:
     """One page the size of the template's sheet with the carrier's label (as `carrier_clean` keeps it) in place number `slot`, as large as fits in the place
     with `CARRIER_MARGIN` round it, never stretched, and centred; the rest of the sheet stays empty. Only the template's sheet counts: its layout and fields
@@ -460,15 +489,8 @@ def render_carrier(order: dict, business: dict, content: bytes, template: dict, 
         raise ApiError(400, "label.err_slot", max=len(sheet.slots))
     box = _box(sheet, slot)
     try:
-        page = PdfReader(BytesIO(content)).pages[0]
-        left, bottom = float(page.mediabox.left), float(page.mediabox.bottom)
-        width, height = float(page.mediabox.width), float(page.mediabox.height)
-        margin = min(CARRIER_MARGIN, min(box.width, box.height) / 10)
-        scale = min((box.width - 2 * margin) / width, (box.height - 2 * margin) / height)
         writer = PdfWriter()
-        sheet_page = writer.add_blank_page(width=sheet.page_mm[0] * mm, height=sheet.page_mm[1] * mm)
-        sheet_page.merge_transformed_page(page, Transformation().translate(-left, -bottom).scale(scale, scale).translate(
-            box.x + (box.width - width * scale) / 2, box.y + (box.height - height * scale) / 2))
+        _merge_carrier(writer.add_blank_page(width=sheet.page_mm[0] * mm, height=sheet.page_mm[1] * mm), box, content)
         lang = invoice_docs.invoice_language(business)
         writer.add_metadata({"/Title": translate(lang, "label.title", n=order["number"]), "/Author": _one_line(business.get("name"))})
         out = BytesIO()
