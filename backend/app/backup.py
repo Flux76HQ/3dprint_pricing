@@ -28,7 +28,7 @@ from pathlib import Path
 
 from flask import Blueprint, Response, current_app, g, jsonify, request, send_file
 
-from . import ai_images, bambu_invoice, customers, filament_groups, filament_library, invoice_docs, invoice_logo, invoice_template, labels, listings, orders, packaging_images, preferences, printfile, stock_items
+from . import ai_images, bambu_invoice, customers, filament_groups, filament_library, invoice_docs, invoice_logo, invoice_template, labels, listings, orders, packaging_images, preferences, printfile, printplan, stock_items
 from .api import BULK_MAX_ROLLS, RESOURCES, _project_fields, _serialise, _validated, stock_changed, validated_preferences
 from .http import ApiError, config, json_body, login_required, pool
 from .i18n import L, Localized, render, request_language
@@ -37,7 +37,7 @@ bp = Blueprint("backup", __name__, url_prefix="/api/backup")
 log = logging.getLogger(__name__)
 
 FORMAT = "printpricing-backup"
-FORMAT_VERSION = 12         # 12: the stock of packaging, parts and accessories, and what each order took of it (an older release would lose it); 11: the carrier's label kept on an order (an older release would lose it); 10: where a customer came from and their Marktplaats links (an older release would lose them); 9: what each Bambu Lab invoice that was read in brought (an older release would lose that record); 8: a model's price on an order line (`base_price`: an older release would price it from the cost and lose it); 7: the groups of rolls; 6: packaging lines on orders (an older release would list them on the invoice); 5: the filament library; 4: parts, accessories and optional order lines; 3: object descriptions, product images and the AI image model; 2: orders, the invoice template and calculation
+FORMAT_VERSION = 13         # 13: the start planned for each plate (`print_plan`; an older release would lose it); 12: the stock of packaging, parts and accessories, and what each order took of it (an older release would lose it); 11: the carrier's label kept on an order (an older release would lose it); 10: where a customer came from and their Marktplaats links (an older release would lose them); 9: what each Bambu Lab invoice that was read in brought (an older release would lose that record); 8: a model's price on an order line (`base_price`: an older release would price it from the cost and lose it); 7: the groups of rolls; 6: packaging lines on orders (an older release would list them on the invoice); 5: the filament library; 4: parts, accessories and optional order lines; 3: object descriptions, product images and the AI image model; 2: orders, the invoice template and calculation
                             # numbers. A file of an older version still restores
 MAX_ROWS = 20_000
 MAX_USAGE_ROWS = 200_000                      # what the pictures cost: a row per picture, and there is no limit on writing them, so there is none on reading them that a real file could meet
@@ -132,6 +132,8 @@ def document(conn, user_id, include_files: bool) -> tuple[dict, list]:
                              for r in conn.execute("SELECT order_id, kind, item_id, quantity FROM stock_bookings ORDER BY order_id, kind, item_id").fetchall()]
     doc["order_carrier_labels"] = [{"order_id": str(r["order_id"]), "filename": r["filename"], "content_b64": base64.b64encode(bytes(r["content"])).decode("ascii")}
                                    for r in conn.execute("SELECT order_id, filename, content FROM order_carrier_labels ORDER BY created_at, order_id").fetchall()]
+    doc["print_plan"] = [{"order_id": str(r["order_id"]), "project_id": r["project_id"], "file_id": r["file_id"], "plate": r["plate"], "planned_start": r["planned_start"]}
+                         for r in conn.execute("SELECT order_id, project_id, file_id, plate, planned_start FROM print_plan ORDER BY order_id, project_id, file_id, plate").fetchall()]
     try:
         template = invoice_template.load(conn)
     except ApiError:                                             # the file went missing: the rest of the backup is still worth having
@@ -397,6 +399,7 @@ def _parse(doc, archive=None, progress=None) -> dict:
     plan["invoice_pdfs"] = _parse_invoice_pdfs(doc.get("invoice_pdfs"), plan["orders"])
     plan["stock_bookings"] = _parse_stock_bookings(doc.get("stock_bookings"), plan["orders"], plan["sections"])
     plan["order_carrier_labels"] = _parse_carrier_labels(doc.get("order_carrier_labels"), plan["orders"])
+    plan["print_plan"] = _parse_print_plan(doc.get("print_plan"), plan["orders"])
     plan["template"] = _parse_template(doc.get("invoice_template"))
     plan["logo"] = _parse_logo(doc.get("invoice_logo"))
     return plan
@@ -565,6 +568,34 @@ def _parse_carrier_labels(entries, parsed_orders: list) -> list:
         if order_id in order_ids and order_id not in seen:
             seen.add(order_id)
             out.append({"order_id": order_id, "filename": labels.carrier_filename(entry.get("filename")), "content": content})
+    return out
+
+
+def _parse_print_plan(entries, parsed_orders: list) -> list:
+    """The starts planned for the plates of an order of this file, checked by the rules of the endpoint (`printplan._start`); one of an order that is not in the file
+    is let go. A file from before the print planning has none. The project and file ids are names, as they are in the table, and are not matched to anything."""
+    if not entries:
+        return []
+    if not isinstance(entries, list):
+        raise _row_error("print_plan", 1, Localized("backup.bad_row_type"))
+    order_ids = {o["id"] for o in parsed_orders}
+    out, seen = [], set()
+    for n, entry in enumerate(entries, 1):
+        try:
+            if not isinstance(entry, dict):
+                raise Localized("backup.bad_row_type")
+            order_id = _uuid(entry.get("order_id"), "print_plan")
+            project_id, file_id = str(entry.get("project_id") or ""), str(entry.get("file_id") or "")
+            plate = int(entry.get("plate") or 0)
+            if len(project_id) > 40 or len(file_id) > 40 or not 0 <= plate <= 1000:
+                raise ApiError(400, "err.print_plan_entry")
+            start = printplan._start(entry.get("planned_start"))
+        except (ApiError, Localized, ValueError, TypeError) as exc:
+            raise _row_error("print_plan", n, exc if isinstance(exc, (ApiError, Localized)) else Localized("backup.bad_row_type")) from None
+        key = (order_id, project_id, file_id, plate)
+        if start and order_id in order_ids and key not in seen:
+            seen.add(key)
+            out.append({"order_id": order_id, "project_id": project_id, "file_id": file_id, "plate": plate, "planned_start": start})
     return out
 
 
@@ -1271,6 +1302,9 @@ def _write(plan: dict, archive, user_id, progress=None, job=None) -> None:
             for kept in plan["order_carrier_labels"]:                # (the old ones went with their orders: `DELETE FROM orders` cascades)
                 conn.execute("INSERT INTO order_carrier_labels (order_id, filename, content, size_bytes) VALUES (%s, %s, %s, %s)",
                              (kept["order_id"], kept["filename"], kept["content"], len(kept["content"])))
+            for kept in plan["print_plan"]:
+                conn.execute("INSERT INTO print_plan (order_id, project_id, file_id, plate, planned_start) VALUES (%s, %s, %s, %s, %s)",
+                             (kept["order_id"], kept["project_id"], kept["file_id"], kept["plate"], kept["planned_start"]))
             if plan["template"]:
                 t = plan["template"]
                 invoice_template.replace(conn, filename=t["filename"], kind=t["kind"], content=t["content"], top=t["top"], bottom=t["bottom"])

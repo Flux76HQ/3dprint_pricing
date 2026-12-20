@@ -778,7 +778,7 @@ Het menu *Printplanning* (onder *Verkoop*) is de lijst van alles wat nog geprint
 
 - Kan de printtijd niet worden gelezen (het model heeft geen printbestand, het bestand is niet geslicet, de slicer geeft geen tijd, of de bestelling heeft helemaal geen modelregel), dan staat de regel er toch, met een **waarschuwing**. Je kunt er wel een start aan hangen; er is dan geen eindtijd.
 - Eigen regels (zoals verzendkosten), verpakking en optionele regels worden niet geprint en staan er dus niet.
-- Alleen de gekozen start wordt bewaard (tabel `print_plan`); de plates en tijden worden telkens uit de bestanden gelezen (`backend/app/printplan.py`, `GET`/`PUT /api/print-plan`).
+- Alleen de gekozen start wordt bewaard (tabel `print_plan`, ook in de back-up, formaatversie 13); de plates en tijden worden telkens uit de bestanden gelezen (`backend/app/printplan.py`, `GET`/`PUT /api/print-plan`).
 
 ## Bestellingen en facturen
 

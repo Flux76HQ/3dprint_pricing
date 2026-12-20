@@ -79,3 +79,24 @@ def test_a_start_goes_with_its_order(owner):
     assert listed(owner)[0]["planned_start"] == "2026-12-21T09:30"          # an entry without a time can be planned as well
     assert owner.delete(f"/api/orders/{order['id']}", headers=H).status_code in (200, 204)
     assert listed(owner) == []
+
+
+def test_the_planned_starts_survive_a_backup_and_a_restore_and_bad_rows_are_refused_or_let_go(owner):
+    sliced = upload(owner, pf.sliced_3mf(), "lamp.3mf")
+    lamp = model(owner, "Lamp", sliced)
+    order = order_of(owner, [line("Lamp", 1, project_id=lamp["id"])])
+    entry = {"order_id": order["id"], "project_id": lamp["id"], "file_id": sliced, "plate": 1}
+    owner.put("/api/print-plan", json={**entry, "planned_start": "2026-12-21T09:30"}, headers=H)
+    doc = owner.get("/api/backup").get_json()
+    assert doc["print_plan"] == [{**entry, "planned_start": "2026-12-21T09:30"}]
+    owner.put("/api/print-plan", json={**entry, "planned_start": None}, headers=H)
+    assert {i["planned_start"] for i in listed(owner)} == {None}
+    assert owner.post("/api/backup/restore", json=doc, headers=H).status_code == 200
+    assert {i["plate"]: i["planned_start"] for i in listed(owner)} == {1: "2026-12-21T09:30", 2: None}
+    stray = {**doc["print_plan"][0], "order_id": "00000000-0000-4000-8000-000000000000"}               # an order that is not in the file: let go
+    assert owner.post("/api/backup/restore", json={**doc, "print_plan": [stray, doc["print_plan"][0], doc["print_plan"][0]]}, headers=H).status_code == 200
+    assert [i["planned_start"] for i in listed(owner)] == ["2026-12-21T09:30", None]
+    assert owner.post("/api/backup/restore", json={**doc, "print_plan": [{**doc["print_plan"][0], "planned_start": "morgen"}]}, headers=H).status_code == 400
+    old = {k: v for k, v in doc.items() if k != "print_plan"}
+    old["format_version"] = 12                                                                      # from before there was a planning
+    assert owner.post("/api/backup/restore", json=old, headers=H).status_code == 200 and {i["planned_start"] for i in listed(owner)} == {None}
