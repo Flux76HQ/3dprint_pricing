@@ -2,9 +2,11 @@ import { api } from './api.js';
 import { inviteToken, inviteView, loginView, onboardingView } from './auth-views.js';
 import { customerEditorView, customerListView } from './customers.js';
 import { orderEditorView, orderListView } from './orders.js';
+import { printPlanView } from './printplan.js';
 import { projectEditorView, projectListView } from './projects.js';
 import { resourceView } from './resources.js';
 import { salesView } from './sales.js';
+import { stockOverviewView } from './stock-overview.js';
 import { ACCENTS, settingsMenu, settingsSection, settingsView } from './settings.js';
 import { initRelease, redrawRelease, releaseAvailable, stopRelease } from './release.js';
 import { initUpdates, setDirty } from './updates.js';
@@ -12,7 +14,7 @@ import { maybeShowInstallBanner } from './install.js';
 import { maybeOfferPush } from './push.js';
 import { goTo, installNativeBehaviour } from './pwa.js';
 import { BUILD } from './build.js';
-import { getLanguage, initLanguage, setLanguage, t } from './i18n.js';
+import { getLanguage, initLanguage, setCurrency, setLanguage, t } from './i18n.js';
 import { langSwitch } from './langswitch.js';
 import { applyNavGlass, h, icon, navIcon, navStyle, betaBadge, themeToggle, toast, versionLabel } from './ui.js';
 
@@ -22,18 +24,20 @@ const NAV = [
   ['berekeningen', 'nav.calculations', 'calculator-variant'],
   ['bestellingen', 'nav.orders', 'clipboard-text'],
   ['klanten', 'nav.customers', 'account-group'],
+  ['voorraad', 'nav.stock', 'package-variant'],
   ['filament', 'nav.filament', 'printer-3d-nozzle'],
   ['verpakking', 'nav.packaging', 'package-variant-closed'],
   ['onderdelen', 'nav.parts', 'chip'],
   ['printers', 'nav.printers', 'printer-3d'],
   ['energie', 'nav.energy', 'lightning-bolt'],
+  ['printplanning', 'nav.printplan', 'calendar-clock'],
   ['omzet', 'nav.sales', 'chart-line'],
   ['instellingen', 'nav.settings', 'cog'],
 ];
 // The sidebar shows them in groups, by what they are for: [label key, routes]. Settings stand apart, at the bottom.
 const NAV_GROUPS = [
-  ['nav.group_sales', ['berekeningen', 'bestellingen', 'klanten', 'omzet']],
-  ['nav.group_stock', ['filament', 'verpakking', 'onderdelen']],
+  ['nav.group_sales', ['berekeningen', 'bestellingen', 'klanten', 'printplanning', 'omzet']],
+  ['nav.group_stock', ['voorraad', 'filament', 'verpakking', 'onderdelen']],
   ['nav.group_production', ['printers', 'energie']],
 ];
 // On compact widths the bottom bar holds five destinations: the first four, then "Meer",
@@ -58,6 +62,7 @@ function luminance(hex) {
 
 function applyPrefs() {
   const el = document.documentElement;
+  setCurrency(prefs.currency);
   if (prefs.theme === 'light' || prefs.theme === 'dark') el.setAttribute('data-theme', prefs.theme);
   else el.removeAttribute('data-theme');
   const accent = prefs.accent || ACCENTS[0][0];
@@ -108,13 +113,15 @@ function pageContent({ page, id, extra }) {
       if (id) return projectEditorView(id === 'nieuw' ? null : id, navigate, { get prefs() { return prefs; }, setPrefs, get aiImages() { return session.aiImages; } });
       return projectListView({ get prefs() { return prefs; }, setPrefs, get aiImages() { return session.aiImages; } });
     case 'bestellingen':
-      if (id === 'klant' && extra) return orderListView({ customer: extra });                         // the orders of one customer: #/bestellingen/klant/<id>
+      if (id === 'klant' && extra) return orderListView({ customer: extra, ctx: { get prefs() { return prefs; } } });     // the orders of one customer: #/bestellingen/klant/<id>
       if (id) return orderEditorView(id === 'nieuw' ? null : id, navigate, { get prefs() { return prefs; }, get aiImages() { return session.aiImages; } });
-      return orderListView();
+      return orderListView({ ctx: { get prefs() { return prefs; } } });
     case 'klanten':
       if (id) return customerEditorView(id === 'nieuw' ? null : id, navigate);
       return customerListView();
+    case 'printplanning': return printPlanView();
     case 'omzet': return salesView();
+    case 'voorraad': return stockOverviewView();
     case 'filament': case 'verpakking': case 'printers': case 'energie': return resourceView(page, id);
     case 'onderdelen': return resourceView(id === 'accessoires' ? 'accessoires' : 'onderdelen', id);
     case 'meer':

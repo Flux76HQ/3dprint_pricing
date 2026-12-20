@@ -7,7 +7,10 @@ document, so a client does not need to know where a key is kept.
 """
 import json
 
-SHARED = ("business", "vat_pct", "price_rounding", "low_stock", "label_templates")
+# What amounts are shown in (not converted: a stored 12.50 stays 12.50). All have two decimals, which is what rounding to cents assumes.
+CURRENCIES = ("EUR", "USD", "GBP", "CAD", "AUD", "CHF", "SEK", "NOK", "DKK", "PLN", "CZK")
+DEFAULT_CURRENCY = "EUR"
+SHARED = ("business", "currency", "vat_pct", "price_rounding", "low_stock", "label_templates")
 
 
 def split(prefs: dict) -> tuple[dict, dict]:

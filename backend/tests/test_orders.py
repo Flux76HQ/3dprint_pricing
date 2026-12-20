@@ -222,7 +222,7 @@ def test_an_order_can_be_edited_and_deleted(owner):
 
 def test_the_status_can_be_set_to_every_stage(owner):
     order = new_order(owner)
-    for status in ("in_behandeling", "verwerkt", "verstuurd", "afgehandeld", "geannuleerd", "nieuw"):
+    for status in ("wacht_op_betaling", "in_behandeling", "verwerkt", "verstuurd", "afgehandeld", "geannuleerd", "nieuw"):
         assert owner.patch(f"/api/orders/{order['id']}/status", json={"status": status}, headers=H).get_json()["status"] == status
         assert owner.get(f"/api/orders/{order['id']}").get_json()["status"] == status
 
@@ -235,6 +235,16 @@ def test_an_order_can_be_made_in_progress_and_found_by_that_status(owner):
     assert owner.patch(f"/api/orders/{busy['id']}/status", json={"status": "bezig"}, headers=H).status_code == 400
     copy = owner.post(f"/api/orders/{busy['id']}/duplicate", headers=H).get_json()
     assert copy["status"] == "nieuw"                                                          # a copy starts again, whatever the original was
+
+
+def test_an_order_can_wait_for_payment_and_be_created_edited_and_filtered(owner):
+    waiting = new_order(owner, status="wacht_op_betaling")
+    order = new_order(owner)
+    assert [o["id"] for o in owner.get("/api/orders?status=wacht_op_betaling").get_json()] == [waiting["id"]]
+    saved = owner.put(f"/api/orders/{order['id']}", json={**order, "status": "wacht_op_betaling"}, headers=H)
+    assert saved.status_code == 200 and saved.get_json()["status"] == "wacht_op_betaling"
+    copy = owner.post(f"/api/orders/{waiting['id']}/duplicate", headers=H).get_json()
+    assert copy["status"] == "nieuw"
 
 
 def test_an_order_can_be_cancelled_and_found_by_that_status(owner):
@@ -262,12 +272,15 @@ def test_an_invoiced_order_can_be_cancelled_and_keeps_its_invoice(owner):
 def test_the_status_survives_a_backup_and_a_restore(owner):
     busy = new_order(owner, status="in_behandeling")
     cancelled = new_order(owner, status="geannuleerd")
+    waiting = new_order(owner, status="wacht_op_betaling")
     doc = owner.get("/api/backup", headers=H).get_json()
     owner.delete(f"/api/orders/{busy['id']}", headers=H)
     owner.delete(f"/api/orders/{cancelled['id']}", headers=H)
+    owner.delete(f"/api/orders/{waiting['id']}", headers=H)
     assert post(owner, "/api/backup/restore", doc).status_code == 200
     assert owner.get(f"/api/orders/{busy['id']}").get_json()["status"] == "in_behandeling"
     assert owner.get(f"/api/orders/{cancelled['id']}").get_json()["status"] == "geannuleerd"
+    assert owner.get(f"/api/orders/{waiting['id']}").get_json()["status"] == "wacht_op_betaling"
 
 
 # --- the company details ---------------------------------------------------------------------------------------
@@ -1022,7 +1035,7 @@ def test_the_totals_endpoint_returns_the_prices_the_server_will_store(owner):
 
 def test_a_bad_rounding_or_margin_is_refused(owner):
     customer_id = customer(owner)["id"]
-    for extra in ({"price_rounding": "7.77"}, {"lines": [calculated(margin_pct="-1")]}, {"lines": [calculated(margin_pct="abc")]},
+    for extra in ({"price_rounding": "7.77"}, {"lines": [calculated(margin_pct="-101")]}, {"lines": [calculated(margin_pct="abc")]},
                   {"lines": [calculated(cost_price="-5")]}):
         res = owner.post("/api/orders", json={"customer_id": customer_id, "lines": [line()], **extra}, headers=H)
         assert res.status_code == 400, extra
@@ -1097,7 +1110,7 @@ def packaged(owner, **extra):
                              line("Tape", 3, "0.50", "21", packaging=True), line("USB-kabel", 1, "4.00", "21", optional=True)], **extra)
 
 
-def test_packaging_is_in_the_total_but_never_on_the_invoice(owner):
+def test_packaging_is_in_the_total_but_never_on_the_invoice_it_is_in_the_price_of_the_product(owner):
     order = packaged(owner)
     assert [l["packaging"] for l in order["lines"]] == [True, False, True, False]
     totals = order["totals"]
@@ -1105,8 +1118,8 @@ def test_packaging_is_in_the_total_but_never_on_the_invoice(owner):
     text = pdf_text(post(owner, f"/api/orders/{order['id']}/invoice").data)
     assert "Vaas" in text and "USB-kabel" in text
     assert "Verzenddoos" not in text and "Tape" not in text
-    assert "€ 24,20" in text and "€ 4,00" in text                                           # each amount stays with its own line although the box came first
-    assert "€ 1,21" not in text and "€ 1,50" not in text
+    assert "€ 26,91" in text and "€ 4,00" in text                                           # the vase carries the box and the tape (24.20 + 1.21 + 1.50); the cable (optional) does not
+    assert "€ 24,20" not in text and "€ 1,21" not in text and "€ 1,50" not in text
     for amount in (totals["total"], totals["total_excl"], totals["total_vat"]):             # the totals and the VAT have the packaging in them
         assert "€ " + amount.replace(".", ",") in text, amount
 
@@ -1115,7 +1128,7 @@ def test_the_lines_of_a_word_template_are_the_ones_on_the_invoice_and_are_number
     assert upload(owner, "t.docx", make_docx(rows=[["{{regel.nr}}", "{{regel.omschrijving}}", "{{regel.totaal}}"]])).status_code == 201
     order = packaged(owner)
     table = Document(io.BytesIO(word(owner, f"/api/orders/{order['id']}/invoice"))).tables[0]
-    assert [[cell.text for cell in row.cells] for row in table.rows] == [["1", "Vaas", "€ 24,20"], ["2", "USB-kabel (optioneel)", "€ 4,00"]]
+    assert [[cell.text for cell in row.cells] for row in table.rows] == [["1", "Vaas", "€ 26,91"], ["2", "USB-kabel (optioneel)", "€ 4,00"]]       # the lines add up to the total: the packaging is in the vase's price
 
 
 def test_an_order_of_nothing_but_packaging_has_nothing_to_invoice(owner):
@@ -1301,3 +1314,88 @@ def test_the_invoice_names_the_price_of_a_model_line_like_any_other(owner):
     order = new_order(owner, [model_line(project, base, quantity=2)])
     text = pdf_text(post(owner, f"/api/orders/{order['id']}/invoice").data)
     assert "Vaas" in text and "€ " + order["totals"]["total"].replace(".", ",") in text
+
+
+# --- a negative margin is a discount ---------------------------------------------------------------------------------------------------
+
+def test_a_model_line_can_get_a_discount_as_a_negative_extra_margin_and_the_cost_stays(owner):
+    project = priced_model(owner)
+    base = Decimal(basis(owner, project)["base_price"])
+    order = new_order(owner, [model_line(project, str(base), extra="-10", rounding="none", quantity=2)])
+    row = order["lines"][0]
+    assert Decimal(row["unit_price"]) == (base * Decimal("0.9")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    assert row["margin_pct"] == "-10.00" and row["cost_price"] == "2.74" and row["base_price"] == str(base)
+    free = new_order(owner, [model_line(project, str(base), extra="-100", rounding="x.95")])["lines"][0]
+    assert free["unit_price"] == "0.00"                                                                  # -100 %: free
+    rounded = Decimal(new_order(owner, [model_line(project, str(base), extra="-10", rounding="x.95")])["lines"][0]["unit_price"])
+    assert str(rounded).endswith(".95") and rounded >= base * Decimal("0.9")                           # the model's rounding still holds, and never rounds down below the discount
+
+
+def test_a_calculated_line_without_a_model_price_can_have_a_negative_margin_too(owner):
+    old = {"description": "Vaas", "quantity": 1, "vat_pct": "21", "cost_price": "10.00", "margin_pct": "-20"}
+    row = new_order(owner, [old], price_rounding="none")["lines"][0]
+    assert row["unit_price"] == "9.68" and row["margin_pct_effective"] == "-20.00"                       # 10 - 20% = 8, + 21% VAT
+    assert new_order(owner, [{**old, "margin_pct": "-100"}])["lines"][0]["unit_price"] == "0.00"
+
+
+def test_a_discount_larger_than_the_price_is_refused(owner):
+    project = priced_model(owner)
+    base = basis(owner, project)["base_price"]
+    for bad in ("-100.01", "-250"):
+        res = owner.post("/api/orders", json={"customer_id": customer(owner)["id"], "subject": "x", "lines": [model_line(project, base, extra=bad)]}, headers=H)
+        assert res.status_code == 400, bad
+
+
+def test_a_discount_survives_duplicating_and_a_backup(owner):
+    project = priced_model(owner)
+    base = basis(owner, project)["base_price"]
+    order = new_order(owner, [model_line(project, base, extra="-15")])
+    copy = owner.post(f"/api/orders/{order['id']}/duplicate", headers=H).get_json()
+    assert copy["lines"][0]["margin_pct"] == "-15.00" and copy["lines"][0]["unit_price"] == order["lines"][0]["unit_price"]
+    doc = owner.get("/api/backup", headers=H).get_json()
+    assert post(owner, "/api/backup/restore", doc).status_code == 200
+    assert owner.get(f"/api/orders/{order['id']}").get_json()["lines"][0]["unit_price"] == order["lines"][0]["unit_price"]
+
+
+# --- the packaging of a model is added to its plain selling price, and an order starts from the plain price -------------------------------------
+
+def test_a_models_packaging_is_added_after_the_margin_and_an_order_starts_from_the_plain_price(owner):
+    plain = priced_model(owner, name="Zonder doos")
+    payload = sheet_payload()
+    payload.update(name="Met doos", margin_pct="40", vat_pct="21", price_rounding="x.95")
+    payload["data"]["parts"] = [{"label": "Doos", "quantity": 1, "unit": "stuks", "unit_price": "2.00", "group": "verpakking"}]
+    boxed = make(owner, "/api/projects", payload)
+    assert boxed["totals"]["cost_price"] == plain["totals"]["cost_price"]                                    # the box is no part of the cost, so no margin goes over it
+    assert boxed["totals"]["sell_price_incl_vat"] == plain["totals"]["sell_price_incl_vat"]                  # the plain price for the internet
+    assert Decimal(boxed["totals"]["sell_price_incl_vat_with_packaging"]) == Decimal(plain["totals"]["sell_price_incl_vat"]) + Decimal("2.42")   # + 2.00 and its VAT
+    assert basis(owner, boxed)["base_price"] == basis(owner, plain)["base_price"] == plain["totals"]["sell_price_incl_vat"]       # an order starts from the plain price
+
+
+def test_a_calculation_saved_before_the_packaging_left_the_cost_price_is_still_priced_without_it(owner):
+    from app.orders import _price_without_packaging
+    old = {"margin_pct": "40", "vat_pct": "21", "price_rounding": "none",
+           "totals": {"cost_price": "7.74", "subtotals": {"packaging": "2.00"}, "sell_price_incl_vat": "99.99"}}              # no `packaging_cost`: from before
+    assert _price_without_packaging(old) == Decimal("9.73")                                                  # (7.74 - 2.00) = 5.74, + 40% = 8.04, + 21% VAT
+    assert _price_without_packaging({**old, "totals": {**old["totals"], "packaging_cost": "2.00", "sell_price_incl_vat": "9.73"}}) == Decimal("9.73")
+
+
+def test_the_packaging_is_shared_over_the_lines_of_its_vat_rate_and_the_lines_add_up_to_the_total(owner):
+    from app.invoice_docs import invoice_rows
+    from app.orders import compute_totals
+    lines = [line("Doos", 1, "3.00", "21", packaging=True), line("Vaas", 3, "10.00", "21"), line("Beker", 1, "20.00", "21"), line("Boek", 1, "5.00", "9"),
+             line("Kabel", 1, "2.00", "21", optional=True)]
+    totals = compute_totals(lines)
+    rows = invoice_rows(lines, totals)
+    assert [r["line"]["description"] for r in rows] == ["Vaas", "Beker", "Boek", "Kabel"]
+    assert [r["total"] for r in rows] == ["31.80", "21.20", "5.00", "2.00"]                       # 3.00 shared 30:20; another VAT rate and optional lines take none
+    assert sum(Decimal(r["total"]) for r in rows) == Decimal(totals["total"])
+    assert sum(Decimal(r["net"]) for r in rows) == Decimal(totals["total_excl"]) and sum(Decimal(r["vat"]) for r in rows) == Decimal(totals["total_vat"])
+    assert [str(r["unit_price"]) for r in rows] == ["10.60", "21.20", "5.00", "2.00"]
+
+
+def test_packaging_whose_vat_rate_no_listed_line_has_stays_only_in_the_totals(owner):
+    from app.invoice_docs import invoice_rows
+    from app.orders import compute_totals
+    lines = [line("Doos", 1, "3.00", "9", packaging=True), line("Vaas", 1, "10.00", "21")]
+    rows = invoice_rows(lines, compute_totals(lines))
+    assert [(r["total"], str(r["unit_price"])) for r in rows] == [("10.00", "10.00")]

@@ -320,6 +320,6 @@ def test_the_screens_are_wired_to_the_copies_the_filter_and_the_choosing_of_orde
     assert "`/api/customers/${customer.id}/duplicate`" in customers and "if (dirty) { toast(t('customers.duplicate_save_first')" in customers
     assert "filters: [{ key: 'customer'" in orders and "value: (o) => o.customer_id" in orders
     assert "select: { id: (o) => o.id, can: (o) => !o.invoice_number" in orders and "'/api/orders/assign-customer'" in orders and "order_ids: rows.map((o) => o.id)" in orders
-    assert "orderListView({ customer: extra })" in main and "`#/bestellingen/klant/${c.id}`" in customers and "view.setFilter('customer', customer)" in orders
+    assert "orderListView({ customer: extra, ctx:" in main and "`#/bestellingen/klant/${c.id}`" in customers and "view.setFilter('customer', customer)" in orders
     assert "const choosable = shown.filter(canChoose)" in listview and "chosen.delete(id)" in listview and "!canChoose(row)" in listview     # what is not shown or not allowed is not chosen
     assert "customerPicker(" in orders and orders.count("customerPicker(") == 2                      # the order's own picker and the assigning one share the list

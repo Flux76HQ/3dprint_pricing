@@ -7,8 +7,9 @@ import { formatDate, t } from './i18n.js';
 import { listingCard } from './listing.js';
 import { LINK_ICONS, isLink, linkButton, linkChip, linkRow } from './links.js';
 import { listView } from './listview.js';
+import { plateThumb, plateTitle } from './plate-thumb.js';
 import { setDirty } from './updates.js';
-import { ROUNDINGS, backLink, blurToggle, confirmDialog, eur, field, fill, fmt, foldHead, h, headAction, icon, numberInput, parseNum, spoolName, toast } from './ui.js';
+import { ROUNDINGS, backLink, blurToggle, confirmDialog, money, field, fill, fmt, foldHead, h, headAction, icon, numberInput, parseNum, spoolName, toast } from './ui.js';
 
 // [value sent to the server, label key]
 const UNITS = [['stuks', 'unit.pieces'], ['m', 'unit.meter'], ['g', 'unit.gram']];
@@ -83,22 +84,22 @@ export function projectListView(ctx) {
     columns: [
       { label: t('sort.name'), sort: 'name', cls: 'main', cell: (p) => h('div', { class: 'cell-main' }, cover(p),
         h('div', {}, h('a', { class: 'cell-title', href: href(p) }, p.name), h('div', { class: 'cell-sub muted' }, `#${p.number}`, badges(p)))) },
-      { label: t('calc.cost_price'), sort: 'cost', cls: 'num private', cell: (p) => eur(p.totals.cost_price) },
-      { label: t('calc.col_excl'), cls: 'num', wide: true, cell: (p) => (priced(p) ? eur(p.totals.sell_price) : '—') },
-      { label: t('calc.col_sell'), sort: 'sell', cls: 'num strong', cell: (p) => (priced(p) ? eur(sell(p)) : '—') },
-      { label: t('listing.column'), sort: 'sale', cls: 'num', cell: (p) => (p.for_sale ? (p.listing_price === null ? h('span', { class: 'badge' }, t('listing.badge')) : eur(p.listing_price)) : '—') },
+      { label: t('calc.cost_price'), sort: 'cost', cls: 'num private', cell: (p) => money(p.totals.cost_price) },
+      { label: t('calc.col_excl'), cls: 'num', wide: true, cell: (p) => (priced(p) ? money(p.totals.sell_price) : '—') },
+      { label: t('calc.col_sell'), sort: 'sell', cls: 'num strong', cell: (p) => (priced(p) ? money(sell(p)) : '—') },
+      { label: t('listing.column'), sort: 'sale', cls: 'num', cell: (p) => (p.for_sale ? (p.listing_price === null ? h('span', { class: 'badge' }, t('listing.badge')) : money(p.listing_price)) : '—') },
       { label: t('calc.links'), cls: 'nowrap', wide: true, cell: (p) => linkChips(p.links) || h('span', { class: 'muted' }, '—') },
       { label: t('sort.updated'), sort: 'updated', cls: 'nowrap', wide: true, cell: (p) => dateFmt(p.updated_at) }],
     tile: (p) => h('article', { class: 'glass card item link-card' },
       h('div', { class: 'item-head' }, cover(p),
         h('div', { class: 'grow' }, h('h3', {}, h('span', { class: 'badge' }, `#${p.number}`), ' ', h('a', { class: 'stretched', href: href(p) }, p.name), badges(p),
-          p.for_sale ? h('span', { class: 'badge' }, p.listing_price === null ? t('listing.badge') : t('listing.badge_price', { price: eur(p.listing_price) })) : null),
+          p.for_sale ? h('span', { class: 'badge' }, p.listing_price === null ? t('listing.badge') : t('listing.badge_price', { price: money(p.listing_price) })) : null),
           h('p', { class: 'muted' }, dateFmt(p.updated_at)))),
       h('dl', { class: 'stats' },
-        h('div', {}, h('dt', {}, t('calc.cost_price')), h('dd', { class: 'private' }, eur(p.totals.cost_price))),
+        h('div', {}, h('dt', {}, t('calc.cost_price')), h('dd', { class: 'private' }, money(p.totals.cost_price))),
         Number(p.vat_pct) > 0
-          ? h('div', {}, h('dt', {}, t('calc.sell_incl', { vat: fmt(p.vat_pct) })), h('dd', {}, eur(p.totals.sell_price_incl_vat)))
-          : (priced(p) ? h('div', {}, h('dt', {}, t('calc.sell')), h('dd', {}, eur(p.totals.sell_price))) : null)),
+          ? h('div', {}, h('dt', {}, t('calc.sell_incl', { vat: fmt(p.vat_pct) })), h('dd', {}, money(p.totals.sell_price_incl_vat)))
+          : (priced(p) ? h('div', {}, h('dt', {}, t('calc.sell')), h('dd', {}, money(p.totals.sell_price))) : null)),
       // The tile as a whole opens the model: its name is a link that covers it (`.stretched`), not the tile itself, because a link inside a link is not allowed. So the links of the model can be links here.
       p.links.length ? h('div', { class: 'tile-links' }, linkChips(p.links)) : null),
     empty: t('calc.none_yet'), noMatch: t('calc.no_match'),
@@ -121,6 +122,8 @@ const idText = (id) => (id ? `${t('library.id_short')} ${id}` : null);
 const stockLabel = (g) => [spoolName(g), g.material, idText(g.bambulab_id),
   g.roll_count > 1 ? t('calc.in_stock_rolls', { grams: fmt(g.remaining_g, 0), n: g.roll_count }) : t('calc.in_stock', { grams: fmt(g.remaining_g, 0) })].filter(Boolean).join(' · ');
 const HEX_COLOUR = /^#[0-9a-f]{6}$/i;
+/** The colour code of a kind in stock as it is shown and searched (`#1E88E5`): its rolls' own, else the one the server found (`colour_code`, from the library or SpoolmanDB). */
+const codeOf = (g) => String(g?.colour_code || '').toUpperCase();
 /** A colour as `#rrggbb`: a slicer may write capitals, or a fourth pair for opacity. '' for anything that is no colour. */
 const colourCode = (value) => (/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(value || '') ? value.slice(0, 7).toLowerCase() : '');
 /** A colour as the eye sees it (CIE L*a*b*): in these numbers equal steps look equally far apart, which they do not in red, green, blue. */
@@ -135,7 +138,7 @@ function colourGap(a, b) {
   const [p, q] = [lab(a), lab(b)];
   return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
 }
-const SAME_COLOUR = 22;                           // a slicer's colour and a roll's are never typed the same: this close counts as the same
+const SAME_COLOUR = 10;                           // a slicer's colour and a roll's are never typed the same: this close counts as the same (22 took cream for white)
 const PRINT_COLOUR_APART = 10;                    // two colours of the print that look less different than this are offered once
 const blankFilament = () => ({ spool_id: '', colour: '', label: '', grams: '', price_per_kg: '' });
 const blankPart = (group) => ({ group, packaging_id: '', part_id: '', accessory_id: '', label: '', quantity: '1', unit: 'stuks', unit_price: '' });
@@ -236,25 +239,30 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
   function renderTotals() {
     if (!result) return;
     // Cost-side rows are marked private so the "hide costs" setting can blur them; selling price, VAT stay visible.
-    const row = (label, value, cls = '', priv = false) => [h('dt', { class: `${cls}${priv ? ' private' : ''}` }, label), h('dd', { class: `${cls}${priv ? ' private' : ''}` }, eur(value))];
+    const row = (label, value, cls = '', priv = false) => [h('dt', { class: `${cls}${priv ? ' private' : ''}` }, label), h('dd', { class: `${cls}${priv ? ' private' : ''}` }, money(value))];
     const cost = (label, value, cls = '') => row(label, value, cls, true);
     const s = result.subtotals;
     const hasMargin = Number(result.margin_amount) > 0 || result.rounding !== 'none';
     const hasVat = Number(result.vat_pct) > 0;
+    const hasPack = Number(result.packaging_cost) > 0;
     totals.replaceChildren(
       ...cost(t('calc.filament'), s.filament), ...cost(t('calc.parts'), s.parts), ...cost(t('calc.charger'), s.charger),
       ...cost(t('calc.sub_parts'), s.parts_and_charger, 'sub'),
-      ...(Number(s.packaging) > 0 ? cost(t('calc.packaging'), s.packaging) : []),
       ...cost(t('calc.depreciation'), s.depreciation), ...cost(t('calc.energy'), s.energy),
       ...cost(t('calc.sub_energy'), s.energy_and_depreciation, 'sub'),
       ...cost(t('calc.total_cost'), result.cost_price, 'grand'),
       ...(hasMargin ? cost(t('calc.margin', { pct: fmt(result.margin_pct_effective) }), result.margin_amount) : []),
-      ...(hasMargin || hasVat ? row(t('calc.sell_excl'), result.sell_price, 'sub') : []),
-      ...(hasVat ? [...row(t('calc.vat', { pct: fmt(result.vat_pct) }), result.vat_amount), ...row(t('calc.sell_incl_vat'), result.sell_price_incl_vat, 'grand')] : []));
+      // The packaging comes after the margin, at its cost: it is no part of the cost price. Without packaging this is the selling price as it always was.
+      ...(hasPack ? row(t('calc.sell_bare_excl'), result.sell_price, 'sub') : (hasMargin || hasVat ? row(t('calc.sell_excl'), result.sell_price, 'sub') : [])),
+      ...(hasPack && hasVat ? row(t('calc.sell_bare_incl'), Number(result.sell_price) + Number(result.vat_amount), 'sub') : []),
+      ...(hasPack ? cost(t('calc.packaging_added'), result.packaging_cost) : []),
+      ...(hasPack ? row(t('calc.sell_excl'), result.sell_price_with_packaging, 'sub') : []),
+      ...(hasVat ? [...row(t('calc.vat', { pct: fmt(result.vat_pct) }), hasPack ? result.vat_amount_with_packaging : result.vat_amount),
+        ...row(t('calc.sell_incl_vat'), hasPack ? result.sell_price_incl_vat_with_packaging : result.sell_price_incl_vat, 'grand')] : []));
     for (const key of Object.keys(costEls)) {
       costEls[key].forEach((el, i) => {
         if (el && result[key][i]) {
-          el.textContent = eur(result[key][i].cost);
+          el.textContent = money(result[key][i].cost);
           if (result[key][i].hours_billed) el.title = t('calc.billed_as', { hours: fmt(result[key][i].hours_billed, 0) });
         }
       });
@@ -327,7 +335,7 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
       value: kindOf(r.spool_id)?.key || '', placeholder: t('calc.roll_search'), empty: t('calc.roll_none'), onPick: (value) => pick(r, value),
       options: [
         { value: '', label: t('calc.manual') },
-        ...stock.map((g) => ({ value: g.key, label: stockLabel(g), search: `${stockLabel(g)} ${(g.barcodes || []).join(' ')}`, swatch: colourOf(g) })),
+        ...stock.map((g) => ({ value: g.key, label: stockLabel(g), search: `${stockLabel(g)} ${(g.barcodes || []).join(' ')} ${codeOf(g)} ${codeOf(g).slice(1)}`, swatch: colourOf(g), meta: codeOf(g) })),
         ...groups.flatMap((g) => g.slots.map((s) => ({ value: `${PRINTER}${g.printer_id}|${s.label}`, label: slotText(s), swatch: colourCode(s.colours?.[0]) || null,
           group: t(g.connected ? 'calc.in_printer' : 'calc.in_printer_offline', { name: g.name }) }))),
       ] });
@@ -361,6 +369,19 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
     touch(); redraw();
   }
 
+  /** The colour code of a line's filament in a box that is easy to copy, with the colour's name next to it when it is known (the kind's own, and SpoolmanDB's English one
+   *  when that is another word); a code the server looked up says where it came from. */
+  function colourCodeBox(code, kind) {
+    const names = [kind?.colour, kind?.colour_name_en].filter((n, i, all) => n && all.findIndex((m) => m && m.toLowerCase() === n.toLowerCase()) === i);
+    const from = kind && kind.colour_code_from && kind.colour_code_from !== 'roll' ? t(kind.colour_code_from === 'library' ? 'calc.colour_code_from_library' : 'calc.colour_code_from_spoolmandb') : '';
+    const input = h('input', { type: 'text', class: 'mono colour-code-input', readonly: true, value: code, size: 8, 'aria-label': t('calc.colour_code'), title: from, onfocus: (e) => e.target.select() });
+    const copy = h('button', { class: 'btn tool', type: 'button', 'aria-label': t('calc.colour_code_copy'), onclick: async () => {
+      try { await navigator.clipboard.writeText(code); toast(t('common.copied')); } catch { input.select(); toast(t('common.copy_failed'), 'error'); }
+    } }, icon('copy'));
+    const about = [names.join(' · '), from].filter(Boolean).join(' · ');
+    return h('div', { class: 'colour-code-box' }, h('div', { class: 'row nowrap' }, input, copy), about ? h('span', { class: 'hint colour-code-name' }, about) : null);
+  }
+
   function filamentSection() {
     costEls.filament = [];
     // Every line shows its colour: that of the filament chosen from stock, else the one the print file gave the line.
@@ -370,6 +391,14 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
       const row = h('div', { class: 'with-swatch' });
       picker.replaceWith(row);
       row.append(spoolIcon(kind ? colourOf(kind) : colourCode(r.colour) || null, 32), picker);
+      const code = kind ? codeOf(kind) : colourCode(r.colour).toUpperCase();
+      if (code) cell.append(colourCodeBox(code, kind));
+      // A line on a kind keeps the colour the print file gave it: shown when it is not the kind's own, so it is plain that the nearest colour was taken,
+      // and two lines on one kind can be told apart.
+      const asked = colourCode(r.colour);
+      if (kind && asked && asked !== colourOf(kind)) {
+        cell.append(h('div', { class: 'row nowrap hint colour-asked', title: t('calc.colour_asked_title') }, spoolIcon(asked, 18), h('span', {}, t('calc.colour_asked', { code: asked.toUpperCase() }))));
+      }
       return cell;
     };
     const rows = state.filament.map((r, i) => h('div', { class: 'line filament' },
@@ -395,7 +424,7 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
     const { items, key, label } = catalogues[group];
     const known = (r) => (r[key] && items.some((p) => p.id === r[key]) ? r[key] : '');
     const rows = state.parts.map((r, i) => (r.group !== group ? null : h('div', { class: 'line parts pack' },
-      field(t(label), select([['', t('calc.manual')], ...items.map((p) => [p.id, `${p.name} · ${eur(p.price)}`])], known(r), (v) => {
+      field(t(label), select([['', t('calc.manual')], ...items.map((p) => [p.id, `${p.name} · ${money(p.price)}`])], known(r), (v) => {
         const p = items.find((x) => x.id === v);
         r[key] = v;
         if (p) { r.label = p.name; r.unit = p.unit || 'stuks'; r.unit_price = String(Number(p.price)); }
@@ -436,7 +465,7 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
       field(t('calc.energy'), textInput(r, 'label')),
       field(t('calc.hours'), numberInput(r.hours, bind(r, 'hours'), { 'data-hours': '1' })),
       field(t('calc.power_kw'), numberInput(r.kw, bind(r, 'kw'))),
-      field(t('calc.tariff'), select([['', t('calc.manual')], ...tariffs.map((t) => [t.id, `${t.name} · ${eur(t.price_per_kwh)}`])], r.tariff_id, (v) => {
+      field(t('calc.tariff'), select([['', t('calc.manual')], ...tariffs.map((t) => [t.id, `${t.name} · ${money(t.price_per_kwh)}`])], r.tariff_id, (v) => {
         r.tariff_id = v;
         const t = tariffs.find((x) => x.id === v);
         if (t) r.price_per_kwh = String(Number(t.price_per_kwh));
@@ -469,8 +498,9 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
       filamentSection(),
       partsSection('onderdeel', t('calc.other_parts'), parts.length ? t('calc.other_parts_hint') : t('calc.parts_tip')),
       partsSection('oplader', t('calc.charger_title'), accessories.length ? t('calc.charger_hint') : t('calc.accessories_tip')),
-      // Packaging is added on the order now; a calculation saved with packaging keeps it (and its cost) until the lines are removed.
-      state.parts.some((r) => r.group === 'verpakking') ? partsSection('verpakking', t('calc.packaging_title'), t('calc.packaging_hint'), false) : null,
+      // The usual packaging of the model: its cost counts in the margin and the price shown here, but an order starts from the price without it
+      // (the order has its own packaging lines, which can be a bigger box when someone orders more).
+      partsSection('verpakking', t('calc.packaging_title'), t('calc.packaging_hint')),
       printSection());
     renderTotals();
   }
@@ -737,9 +767,13 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
         if (a.plates.length > 1) {
           const total = combinePlates(a.plates);
           parts.push(field(t('file.plate'), h('select', { onchange: (e) => { f.plate = Number(e.target.value); drawFile(); } },
-            [...a.plates.map((pl, i) => h('option', { value: i, selected: i === f.plate }, `${t('file.plate')} ${pl.index}${pl.grams ? ` · ${fmt(pl.grams, 1)} g` : ''}`)),
+            [...a.plates.map((pl, i) => h('option', { value: i, selected: i === f.plate }, `${t('file.plate')} ${pl.index}${plateTitle(pl) ? ` · ${plateTitle(pl)}` : ''}${pl.grams ? ` · ${fmt(pl.grams, 1)} g` : ''}`)),
               h('option', { value: ALL_PLATES, selected: f.plate === ALL_PLATES }, `${t('file.all_plates')}${total.grams ? ` · ${fmt(total.grams, 1)} g` : ''}`)])));
         }
+        // The slicer's picture of the chosen plate, small (larger with the mouse over it): what lies on it. All plates together have no one picture.
+        const single = a.plates.length > 1 && f.plate === ALL_PLATES ? null : plate;
+        if (single?.picture) parts.push(h('div', { class: 'row' }, plateThumb(f.file_id, single.index, plateTitle(single) || `${t('file.plate')} ${single.index}`),
+          plateTitle(single) ? h('strong', {}, plateTitle(single)) : null));
         parts.push(h('dl', { class: 'stats' },
           h('div', {}, h('dt', {}, t('file.print_time')), h('dd', {}, plate.hours ? t('file.hours', { n: fmt(plate.hours, 2) }) : '—')),
           h('div', {}, h('dt', {}, t('file.filament_total')), h('dd', {}, plate.grams ? `${fmt(plate.grams, 1)} g` : '—')),

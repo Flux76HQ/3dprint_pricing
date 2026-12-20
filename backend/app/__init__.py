@@ -5,7 +5,7 @@ from pathlib import Path
 from flask import Flask, g, jsonify, request, send_from_directory
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import about, access, ai_images, api, api_keys, auth, auto_backup, backup, bambu_catalog, bambu_cloud, bambu_live, customers, filament_groups, filament_library, files, haspelsync, invoice_logo, invites, invoice_template, labels, listings, orders, packaging_images, password_api, public_api, push, push_api, relying_party, reports, sources, spoolman, spoolmandb, system, updates, users, webhooks
+from . import about, access, ai_images, api, api_keys, auth, auto_backup, backup, bambu_catalog, bambu_cloud, bambu_live, customers, filament_groups, filament_library, files, haspelsync, invoice_logo, invites, invoice_template, labels, listings, orders, packaging_images, password_api, printdone, printplan, public_api, push, push_api, relying_party, reports, sources, spoolman, spoolmandb, system, updates, users, webhooks
 from .config import Config, build_channel, load_config
 from .db import make_pool
 from .http import KEEP_FOREVER, ApiError, compressed, error_response
@@ -77,6 +77,7 @@ def create_app(config: Config | None = None, pool=None) -> Flask:
     app.register_blueprint(bambu_catalog.bp)
     app.register_blueprint(customers.bp)
     app.register_blueprint(orders.bp)
+    app.register_blueprint(printplan.bp)
     app.register_blueprint(reports.bp)
     app.register_blueprint(invoice_template.bp)
     app.register_blueprint(invoice_logo.bp)
@@ -105,6 +106,7 @@ def create_app(config: Config | None = None, pool=None) -> Flask:
 
     if cfg.push_configured and not app.testing and os.environ.get("PUSH_WORKER", "on") != "off":
         push.start_outbox_worker(app)          # delivers notifications held back by quiet hours
+        printdone.start_worker(app)            # tells a person when a print is finished (printdone.py), when they asked for it
     if webhooks.worker_wanted(app):
         webhooks.start_worker(app)             # tells other applications what happened (webhooks.py)
     if not app.testing and os.environ.get("AUTO_BACKUP_WORKER", "on") != "off":
