@@ -542,7 +542,7 @@ const COMPANY_TEXT = [['name', 'company.name'], ['address', 'company.address'], 
   ['vat_id', 'company.vat_id'], ['iban', 'company.iban'], ['bic', 'company.bic']];
 
 function companyCard(ctx) {
-  const current = () => ({ payment_days: 14, invoice_language: 'nl', ...(ctx.prefs.business || {}) });
+  const current = () => ({ payment_days: 14, invoice_language: 'nl', invoice_paper: 'a4', ...(ctx.prefs.business || {}) });
   const save = async (key, el, value) => {
     if (!(await ctx.setPrefs({ business: { ...current(), [key]: value } }))) el.value = current()[key] ?? '';      // refused: show what is saved
   };
@@ -554,6 +554,8 @@ function companyCard(ctx) {
     onchange: () => save('payment_days', days, /^\d+$/.test(days.value.trim()) ? Number(days.value.trim()) : days.value.trim()) });
   const language = h('select', { onchange: () => save('invoice_language', language, language.value) },
     [['nl', 'Nederlands'], ['en', 'English']].map(([v, l]) => h('option', { value: v, selected: current().invoice_language === v }, l)));
+  const paper = h('select', { onchange: () => save('invoice_paper', paper, paper.value) },
+    [['a4', 'A4'], ['letter', 'Letter']].map(([v, l]) => h('option', { value: v, selected: current().invoice_paper === v }, l)));
   const numberFormat = h('input', { type: 'text', maxlength: 40, value: current().invoice_number_format || '{JJJJ}-{NNNN}', autocomplete: 'off', spellcheck: false,
     onchange: () => save('invoice_number_format', numberFormat, numberFormat.value.trim()) });
   const note = h('textarea', { rows: 3, maxlength: 500, onchange: () => save('note', note, note.value.trim()) }, current().note || '');
@@ -567,13 +569,14 @@ function companyCard(ctx) {
     h('div', { class: 'two even' }, text(by.kvk), text(by.vat_id)),
     h('div', { class: 'two' }, text(by.iban), text(by.bic)),
     h('div', { class: 'two even' }, field(t('company.payment_days'), days), field(t('company.language'), language)),
+    field(t('company.paper'), paper, t('company.paper_hint')),
     field(t('company.number_format'), numberFormat, t('company.number_format_hint')),
     field(t('company.note'), note, t('company.note_hint')));
 }
 
 // The QR code under the invoice: on or off, and what it holds: the SEPA transfer (the default) or an own payment link with the invoice filled in.
 function qrCard(ctx) {
-  const current = () => ({ payment_days: 14, invoice_language: 'nl', ...(ctx.prefs.business || {}) });
+  const current = () => ({ payment_days: 14, invoice_language: 'nl', invoice_paper: 'a4', ...(ctx.prefs.business || {}) });
   const link = h('input', { type: 'url', maxlength: 500, inputmode: 'url', autocomplete: 'off', spellcheck: false, placeholder: t('company.qr_link_ph'),
     value: current().invoice_qr_link || '', disabled: current().invoice_qr === false,
     onchange: async () => {

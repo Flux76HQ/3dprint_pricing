@@ -241,6 +241,7 @@
  "err.rate_limited": "Too many attempts. Try again later.",
  "err.required": "{label} is required.",
  "err.currency": "Invalid currency.",
+ "err.invoice_paper": "Invalid paper size.",
  "err.rounding": "Invalid rounding.",
  "err.serial": "{label}: use only letters and digits (6 to 32 characters), like the printer's serial number, or leave it empty.",
  "err.server": "Something went wrong on the server.",

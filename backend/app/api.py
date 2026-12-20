@@ -732,6 +732,10 @@ def _validated_business(value) -> dict:
     if language not in LANGUAGES:
         raise ApiError(400, "err.language")
     out["invoice_language"] = language
+    paper = value.get("invoice_paper", "a4")
+    if paper not in invoice_docs.PAPERS:
+        raise ApiError(400, "err.invoice_paper")
+    out["invoice_paper"] = paper                                                               # the page of the built-in invoice (a template has its own)
     out["invoice_qr"] = boolean("f.invoice_qr")(value.get("invoice_qr", True))              # a payment QR code under the invoice
     link = text("f.invoice_qr_link", required=False, max_len=invoice_docs.MAX_LINK_LENGTH)(value.get("invoice_qr_link"))
     if link and invoice_docs.link_template_problem(link):

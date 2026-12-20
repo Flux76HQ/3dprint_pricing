@@ -241,6 +241,7 @@
  "err.rate_limited": "Te veel pogingen. Probeer het later opnieuw.",
  "err.required": "{label} is verplicht.",
  "err.currency": "Ongeldige valuta.",
+ "err.invoice_paper": "Ongeldig papierformaat.",
  "err.rounding": "Ongeldige afronding.",
  "err.serial": "{label}: gebruik alleen letters en cijfers (6 tot 32 tekens), zoals het serienummer van de printer, of laat het leeg.",
  "err.server": "Er ging iets mis op de server.",

@@ -536,6 +536,8 @@
  "company.iban": "IBAN",
  "company.kvk": "Chamber of Commerce number",
  "company.language": "Language of the invoice",
+ "company.paper": "Paper size of the invoice",
+ "company.paper_hint": "Only for the built-in invoice: an uploaded template (PDF or Word) keeps its own page size.",
  "company.name": "Company name",
  "company.note": "Text at the bottom of the invoice",
  "company.note_hint": "For example a thank-you or payment instructions.",

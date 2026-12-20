@@ -1399,3 +1399,14 @@ def test_packaging_whose_vat_rate_no_listed_line_has_stays_only_in_the_totals(ow
     lines = [line("Doos", 1, "3.00", "9", packaging=True), line("Vaas", 1, "10.00", "21")]
     rows = invoice_rows(lines, compute_totals(lines))
     assert [(r["total"], str(r["unit_price"])) for r in rows] == [("10.00", "10.00")]
+
+
+# --- the paper of the built-in invoice ------------------------------------------------------------------------------
+
+def test_the_built_in_invoice_is_a4_or_letter(owner):
+    for paper, width, height in (("a4", 595.27, 841.89), ("letter", 612, 792)):
+        assert business(owner, invoice_paper=paper)["invoice_paper"] == paper
+        page = PdfReader(io.BytesIO(post(owner, f"/api/orders/{new_order(owner)['id']}/invoice").data)).pages[0]
+        assert (float(page.mediabox.width), float(page.mediabox.height)) == (pytest.approx(width, abs=0.1), pytest.approx(height, abs=0.1))
+    assert business(owner)["invoice_paper"] == "a4"                                     # not said: A4, as before
+    assert owner.put("/api/preferences", json={"business": {"name": "x", "invoice_paper": "a3"}}, headers=H).status_code == 400

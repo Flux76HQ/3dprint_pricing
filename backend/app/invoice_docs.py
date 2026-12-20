@@ -36,7 +36,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.text.paragraph import Paragraph
 from pypdf import PdfReader, PdfWriter
 from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
+from reportlab.lib.pagesizes import A4, LETTER
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
@@ -541,7 +541,10 @@ def _p(text, style) -> PdfParagraph:
     return PdfParagraph(escape(str(text)).replace("\n", "<br/>"), style)
 
 
-# Positions of the example invoice, in points from the top left of an A4 page.
+PAPERS = {"a4": A4, "letter": LETTER}          # the page of the built-in invoice; an uploaded template brings its own
+
+
+# Positions of the example invoice, in points from the top left of the page (the same on A4 and Letter: the frames follow the page size).
 LEFT = 43.0
 CUSTOMER_X = 85.0
 LOGO_BOX = (150.0, 50.0)
@@ -650,7 +653,7 @@ def _story(order, lines, totals, mapping, rows, lang, width, images, currency="E
 
 
 def render_pdf(order, lines, totals, mapping, rows, business, lang, template: "dict | None", logo: "dict | None", images: dict) -> bytes:
-    size = validate_pdf(template["content"]) if template else A4
+    size = validate_pdf(template["content"]) if template else PAPERS.get(business.get("invoice_paper"), A4)
     width, height = size
     if template:
         top = template["margin_top_mm"] * 72 / 25.4

@@ -536,6 +536,8 @@
  "company.iban": "IBAN",
  "company.kvk": "KvK-nummer",
  "company.language": "Taal van de factuur",
+ "company.paper": "Papierformaat van de factuur",
+ "company.paper_hint": "Alleen voor de ingebouwde factuur: een geüpload sjabloon (PDF of Word) houdt zijn eigen formaat.",
  "company.name": "Bedrijfsnaam",
  "company.note": "Tekst onderaan de factuur",
  "company.note_hint": "Bijvoorbeeld een bedankje of een betaalinstructie.",
