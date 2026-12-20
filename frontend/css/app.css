@@ -1140,6 +1140,8 @@ a.btn[aria-disabled="true"] { opacity: .45; pointer-events: none; }
 .sales .cards h3 { margin: 0; font-size: .8rem; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text-muted); }
 .sales-now { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
 .sales-nav { justify-content: space-between; align-items: center; }
+.months-field { display: inline-flex; align-items: center; gap: .4rem; }
+.months-field input { width: 4.5rem; }
 .sales .stats { border-top: 0; padding-top: 0; }
 .sales .stats .strong dd { color: var(--accent); }
 .sales-table tfoot th, .sales-table tfoot td { border-top: 2px solid var(--lijn); font-weight: 700; }

@@ -2143,5 +2143,11 @@
  "group.title": "Groep",
  "scan.pin": "Gescand: {name}",
  "scan.pin_clear": "Toon alles weer",
- "scan.spoolman_unknown": "Dit is het label van Spoolman-spoel {n}, maar die rol staat nog niet in de app. Synchroniseer eerst met Spoolman."
+ "scan.spoolman_unknown": "Dit is het label van Spoolman-spoel {n}, maar die rol staat nog niet in de app. Synchroniseer eerst met Spoolman.",
+ "sales.quarter": "Kwartaal",
+ "sales.quarter_short": "K",
+ "sales.months": "Maanden",
+ "sales.months_count": "Aantal maanden",
+ "sales.months_unit": "maanden",
+ "sales.this_quarter": "Dit kwartaal"
 }
