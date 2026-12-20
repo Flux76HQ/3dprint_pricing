@@ -1383,3 +1383,9 @@ input.mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .
 .stock-now { font-size: 1.6rem; font-variant-numeric: tabular-nums; }
 .stock-step { min-width: 3.2ch; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; }
 .stock-out { color: var(--danger); }
+
+/* The print planning: the plates still to print, each with a start that is typed and an end that follows from it. */
+.printplan .row { gap: 24px; align-items: center; flex-wrap: wrap; }
+.printplan td input[type=datetime-local] { min-width: 12.5em; }
+.printplan tr.unknown > td, .printplan tr.unknown > th { background: color-mix(in srgb, #d9730d 6%, transparent); }
+.printplan .pill.warn { white-space: normal; }
