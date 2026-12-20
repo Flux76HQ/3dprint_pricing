@@ -1399,3 +1399,10 @@ input.mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .
 .plate-pop { position: fixed; z-index: 2000; width: min(320px, 80vw); padding: 6px; pointer-events: none; background: var(--surface-solid); border: 1px solid var(--lijn-strong);
   border-radius: var(--radius); box-shadow: var(--shadow); }
 .plate-pop img { display: block; width: 100%; height: auto; border-radius: var(--radius-sm); background: #fff; }
+
+/* The orders in the label dialog (Orders -> Print labels): one row per order, a second tick for the carrier's label; the list scrolls, the rest of the dialog does not. */
+.label-picks { list-style: none; margin: 0; padding: 0; max-height: 40vh; overflow-y: auto; border: 1px solid var(--border, rgba(128, 128, 128, .3)); border-radius: 10px; }
+.label-pick { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 12px; padding: 0 12px; }
+.label-pick + .label-pick { border-top: 1px solid var(--border, rgba(128, 128, 128, .2)); }
+.label-pick .check { min-width: 0; overflow-wrap: anywhere; }
+.label-pick .check.carrier { flex: none; }

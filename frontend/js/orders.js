@@ -3,6 +3,7 @@ import { coverFileUrl, coverUrl } from './ai-images.js';
 import { formatDate, t } from './i18n.js';
 import { customerFields, customerLines, customerPicker, emptyCustomer, originFields } from './customers.js';
 import { colourOf, spoolIcon } from './filament-ui.js';
+import { bulkLabelDialog, readLabelChoice, rememberLabelChoice, slotsOfTemplate } from './labels.js';
 import { listView } from './listview.js';
 import { openLightbox } from './lightbox.js';
 import { setDirty } from './updates.js';
@@ -15,6 +16,8 @@ const statusLabel = (s) => t(STATUS_KEYS[s]);
 // A date without a time is a day on the calendar, not a moment in UTC: noon keeps it on that day in every time zone.
 const dateFmt = (v) => (v ? formatDate(`${v}T12:00:00`, { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 const today = () => new Date().toLocaleDateString('sv-SE');          // YYYY-MM-DD in the local time zone
+// The stages of an order that is not sent yet: the orders the label dialog lists to begin with (the same list as `reservations.OPEN` on the server).
+const OPEN_STATUSES = ['nieuw', 'wacht_op_betaling', 'in_behandeling', 'verwerkt'];
 
 const stat = (label, value) => h('div', {}, h('dt', {}, label), h('dd', {}, value));
 // The cover picture of a calculation as a small thumbnail; the address holds the picture's id, which never changes, so the browser keeps it.
@@ -36,10 +39,11 @@ function filamentFlag(o) {
 
 // --- list -----------------------------------------------------------------------
 
-/** The overview of orders. `customer` (an id) narrows it to the orders of that customer, as the link on a customer does. */
-export function orderListView({ customer = '' } = {}) {
+/** The overview of orders. `customer` (an id) narrows it to the orders of that customer, as the link on a customer does; `ctx.prefs` holds the label templates. */
+export function orderListView({ customer = '', ctx = { prefs: {} } } = {}) {
   const href = (o) => `#/bestellingen/${o.id}`;
   let customers = new Map();                                       // customer id -> how the filter names it, from the rows (the newest order's name comes first)
+  let loaded = [];                                                 // every order, as the list shows it: the labels of the open ones are made from what is on screen
   // One select on the row sets the stage at once, without opening the order.
   function statusSelect(order) {
     return h('select', { class: 'status', 'data-status': order.status, 'aria-label': t('orders.status_of', { name: order.customer_name }),
@@ -100,6 +104,7 @@ export function orderListView({ customer = '' } = {}) {
       const orders = await api('GET', '/api/orders');
       customers = new Map();
       for (const o of orders) if (!customers.has(o.customer_id)) customers.set(o.customer_id, [o.customer_name, o.customer_number].filter(Boolean).join(' · '));
+      loaded = orders;
       view.setItems(orders);
     } catch (e) { toast(e.message, 'error'); }
   }
@@ -154,7 +159,10 @@ export function orderListView({ customer = '' } = {}) {
   return h('section', { class: 'page' },
     h('header', { class: 'page-head' },
       h('div', {}, h('h1', {}, t('nav.orders'))),
-      h('a', { class: 'btn primary', href: '#/bestellingen/nieuw' }, icon('plus'), h('span', {}, t('orders.new')))),
+      h('div', { class: 'row' },
+        headAction('printer', t('orders.labels_open'), () => bulkLabelDialog({ orders: loaded, statuses: STATUSES.map((s) => [s, statusLabel(s)]), open: OPEN_STATUSES, templates: ctx.prefs.label_templates || [] }),
+          '', { id: 'labels-open', title: t('orders.labels_open_title') }),
+        h('a', { class: 'btn primary', href: '#/bestellingen/nieuw' }, icon('plus'), h('span', {}, t('orders.new'))))),
     h('p', { class: 'muted page-intro' }, t('orders.intro')),
     view.el);
 }
@@ -640,16 +648,12 @@ function buildEditor(order, navigate, ctx) {
   // A PDF with one label of this order, on a sheet of the template that is picked. The sheet and its places have the server's names (`/api/labels/options`,
   // asked for only when there is a template); the choice is remembered in this browser, and once a label is made the place moves on to the next one on the
   // sheet, so a half-used sheet can be used up.
-  const labelChoice = (() => {
-    let kept = {};
-    try { kept = JSON.parse(localStorage.getItem('pp-label') || '{}') || {}; } catch { /* private mode: nothing is remembered */ }
-    return { template: String(kept.template || ''), slot: Number(kept.slot) || 1 };
-  })();
+  const labelChoice = readLabelChoice();
   let labelOptions = null;
   let carrier = order ? order.carrier_label || null : null;                       // the carrier's label kept on this order (what the server says of it, never its content)
   const labelTemplates = () => ctx.prefs.label_templates || [];                    // read when it is needed, never copied
-  const rememberLabel = () => { try { localStorage.setItem('pp-label', JSON.stringify(labelChoice)); } catch { /* not kept */ } };
-  const slotsOf = (template) => labelOptions.formats.find((f) => f.id === template.format)?.slots || [{ id: 1, name: '1' }];
+  const rememberLabel = () => rememberLabelChoice(labelChoice);
+  const slotsOf = (template) => slotsOfTemplate(labelOptions, template);
 
   function drawLabel() {
     const list = labelTemplates();

@@ -309,11 +309,12 @@ def list_orders():
         orders = conn.execute(sql, params).fetchall()
         lines = _lines_of(conn, [o["id"] for o in orders], "order_id, quantity, unit_price, vat_pct")
         short = reservations.shortages(conn)          # over all open orders, whatever the filter: they hold filament that the listed ones need
+        with_carrier = {r["order_id"] for r in conn.execute("SELECT order_id FROM order_carrier_labels").fetchall()}       # for the label dialog: which orders have the carrier's label
     out = []
     for order in orders:
         totals = compute_totals(lines[order["id"]])
         item = _serialise(order)
-        item.update(line_count=len(lines[order["id"]]), total=totals["total"], filament_short=short.get(order["id"], []))
+        item.update(line_count=len(lines[order["id"]]), total=totals["total"], filament_short=short.get(order["id"], []), has_carrier_label=order["id"] in with_carrier)
         out.append(item)
     return jsonify(out)
 
@@ -660,6 +661,56 @@ def get_label(order_id):
     template, slot = _label_choice(shared)
     content = labels.render(order, shared.get("business") or {}, logo, template, slot)
     return Response(content, mimetype="application/pdf", headers={"Content-Disposition": f'attachment; filename="Label-{order["number"]}.pdf"'})
+
+
+@bp.post("/labels")
+def make_labels():
+    """The labels of the orders the screen picked, in one PDF. The body is `{template, slot, items}`, `items` a list of `{order_id, kind}` in the order they
+    are printed, `kind` being `own` (the label drawn from the order) or `carrier` (the carrier's label kept on it); an order that wants both is two items.
+    The labels fill the places of the sheet one after the other from `slot` (default 1) and a new page starts when the sheet is full. `X-Label-Count` says how
+    many labels there are, so the screen can move the place on. Like a single label it says what the orders say now and is not kept. A list in a body, not
+    in the address: two hundred ids do not fit in a request line."""
+    body = json_body()
+    raw = body.get("items")
+    if not isinstance(raw, list):
+        raise ApiError(400, "label.err_batch_items")
+    if len(raw) > labels.MAX_BATCH:
+        raise ApiError(400, "label.err_batch_max", max=labels.MAX_BATCH)
+    wanted = []
+    for item in raw:
+        kind = item.get("kind") if isinstance(item, dict) else None
+        try:
+            order_id = uuid.UUID(str(item.get("order_id"))) if isinstance(item, dict) else None
+        except ValueError:
+            order_id = None
+        if order_id is None or kind not in ("own", "carrier"):
+            raise ApiError(400, "label.err_batch_items")
+        wanted.append((order_id, kind))
+    try:
+        slot = int(body.get("slot", 1))
+    except (TypeError, ValueError):
+        slot = 0                                                     # not a place on any sheet: the render refuses it with the number of places there are
+    items = []
+    with pool().read() as conn:
+        shared = preferences.shared(conn)
+        logo = invoice_logo.load(conn)
+        template = next((t for t in shared.get("label_templates") or [] if t.get("id") == str(body.get("template", "")).strip().lower()), None)
+        if template is None:
+            raise ApiError(404, "label.err_no_template")
+        for order_id, kind in wanted:
+            order = conn.execute("SELECT * FROM orders WHERE id = %s", (order_id,)).fetchone()
+            if order is None:
+                raise ApiError(404, "err.order_not_found")
+            if kind == "own":
+                items.append((order, None))
+                continue
+            row = conn.execute("SELECT content FROM order_carrier_labels WHERE order_id = %s", (order_id,)).fetchone()
+            if row is None:
+                raise ApiError(404, "label.err_carrier_none")
+            items.append((order, bytes(row["content"])))
+    content = labels.render_batch(items, shared.get("business") or {}, logo, template, slot)
+    return Response(content, mimetype="application/pdf", headers={"Content-Disposition": f'attachment; filename="Labels-{date.today().isoformat()}.pdf"',
+                                                                     "X-Label-Count": str(len(items))})
 
 
 # --- the carrier's label ------------------------------------------------------------------------------------------
