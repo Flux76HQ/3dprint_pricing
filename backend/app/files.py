@@ -113,15 +113,18 @@ def _get(file_id):
     return row
 
 
-def _with_sizes(row):
-    """A sliced file stored by a release that did not read the size of its plates yet gets it now, once: read from the stored file
-    and written back (`size_mm` is then on every plate, None where the G-code shows no object, so it is not read again)."""
-    analysis = row["analysis"]
+def with_details(row):
+    """A sliced file stored by a release that did not read the size, the name and the picture of its plates yet gets them now, once: read from the stored
+    file and written back (`size_mm` is then on every plate, None where the G-code shows no object; `name`, `objects` and `picture` are too, empty where the
+    file says nothing), so it is not read again. `row` needs `id`, `stored_name`, `kind` and `analysis`."""
+    analysis = row["analysis"] if isinstance(row["analysis"], dict) else json.loads(row["analysis"] or "{}")
     plates = analysis.get("plates") or []
-    if not plates or all("size_mm" in p for p in plates):
+    if not plates or all("size_mm" in p and "name" in p for p in plates):
         return row
-    sizes = printfile.plate_sizes(_dir() / row["stored_name"], "." + row["kind"])
-    analysis = {**analysis, "plates": [{**p, "size_mm": sizes.get(p.get("index"))} for p in plates]}
+    path = _dir() / row["stored_name"]
+    sizes = printfile.plate_sizes(path, "." + row["kind"])
+    labels = printfile.plate_labels(path, "." + row["kind"])
+    analysis = {**analysis, "plates": printfile.with_labels([{**p, "size_mm": p["size_mm"] if "size_mm" in p else sizes.get(p.get("index"))} for p in plates], labels)}
     with pool().connection() as conn:
         updated = conn.execute("UPDATE print_files SET analysis = %s WHERE id = %s RETURNING *",
                                (json.dumps(analysis), row["id"])).fetchone()
@@ -130,7 +133,7 @@ def _with_sizes(row):
 
 @bp.get("/<uuid:file_id>")
 def metadata(file_id):
-    row = _with_sizes(_get(file_id))
+    row = with_details(_get(file_id))
     with pool().read() as conn:
         return jsonify(serialise(row, conn))
 

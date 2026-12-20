@@ -1,5 +1,6 @@
 import { api } from './api.js';
 import { formatDate, formatDateTime, t } from './i18n.js';
+import { plateThumb, plateTitle } from './plate-thumb.js';
 import { fill, fmt, h, icon, toast } from './ui.js';
 
 // The print planning: every plate that still has to be printed for the orders in progress, with its print time, and a start (date and time) the person
@@ -44,11 +45,15 @@ export function printPlanView() {
     const input = h('input', { type: 'datetime-local', step: 300, value: item.planned_start || '', 'aria-label': t('printplan.start'),
       onchange: (e) => save(item, e.target.value) });
     const model = item.project_id ? h('span', {}, item.project_name || '—', item.quantity > 1 ? h('span', { class: 'muted' }, ` × ${item.quantity}`) : null) : h('span', { class: 'muted' }, '—');
-    const plate = item.filename ? h('div', { class: 'cell-sub muted' }, item.filename, item.unknown === 'not_sliced' ? null : ` · ${t('printplan.plate_n', { n: item.plate })}`) : null;
+    // What the plate is called in the slicer (else what stands on it), then the file and the plate number; with the slicer's picture of it, small, which a mouse over it shows larger.
+    const label = plateTitle(item);
+    const plate = item.filename ? h('div', { class: 'cell-sub muted' }, label ? [h('strong', {}, label), ' · '] : null, item.filename,
+      item.unknown === 'not_sliced' ? null : ` · ${t('printplan.plate_n', { n: item.plate })}`) : null;
+    const thumb = item.picture && item.file_id ? plateThumb(item.file_id, item.plate, [item.project_name, label || t('printplan.plate_n', { n: item.plate })].filter(Boolean).join(' · ')) : null;
     return h('tr', { class: item.unknown ? 'unknown' : '' },
       h('th', { scope: 'row' }, h('a', { href: `#/bestellingen/${item.order_id}` }, item.order_subject || t('orders.number', { n: item.order_number })),
         h('div', { class: 'cell-sub muted' }, item.customer_name, item.delivery_date ? ` · ${t('printplan.delivery', { date: formatDate(`${item.delivery_date}T12:00:00`, { day: 'numeric', month: 'short' }) })}` : '')),
-      h('td', {}, model, plate),
+      h('td', {}, h('div', { class: 'plate-cell' }, thumb, h('div', {}, model, plate))),
       h('td', { class: 'num' }, known ? hours(item.hours) : h('span', { class: 'pill warn', title: t(WHY[item.unknown]) }, '⚠ ', t(WHY[item.unknown]))),
       h('td', {}, input, item.planned_start ? h('button', { class: 'btn tool', type: 'button', title: t('printplan.clear'), 'aria-label': t('printplan.clear'), onclick: () => save(item, null) }, '×') : null),
       h('td', { class: 'num' }, end ? when(end) : '—'));

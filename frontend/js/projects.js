@@ -7,6 +7,7 @@ import { formatDate, t } from './i18n.js';
 import { listingCard } from './listing.js';
 import { LINK_ICONS, isLink, linkButton, linkChip, linkRow } from './links.js';
 import { listView } from './listview.js';
+import { plateThumb, plateTitle } from './plate-thumb.js';
 import { setDirty } from './updates.js';
 import { ROUNDINGS, backLink, blurToggle, confirmDialog, eur, field, fill, fmt, foldHead, h, headAction, icon, numberInput, parseNum, spoolName, toast } from './ui.js';
 
@@ -766,9 +767,13 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
         if (a.plates.length > 1) {
           const total = combinePlates(a.plates);
           parts.push(field(t('file.plate'), h('select', { onchange: (e) => { f.plate = Number(e.target.value); drawFile(); } },
-            [...a.plates.map((pl, i) => h('option', { value: i, selected: i === f.plate }, `${t('file.plate')} ${pl.index}${pl.grams ? ` · ${fmt(pl.grams, 1)} g` : ''}`)),
+            [...a.plates.map((pl, i) => h('option', { value: i, selected: i === f.plate }, `${t('file.plate')} ${pl.index}${plateTitle(pl) ? ` · ${plateTitle(pl)}` : ''}${pl.grams ? ` · ${fmt(pl.grams, 1)} g` : ''}`)),
               h('option', { value: ALL_PLATES, selected: f.plate === ALL_PLATES }, `${t('file.all_plates')}${total.grams ? ` · ${fmt(total.grams, 1)} g` : ''}`)])));
         }
+        // The slicer's picture of the chosen plate, small (larger with the mouse over it): what lies on it. All plates together have no one picture.
+        const single = a.plates.length > 1 && f.plate === ALL_PLATES ? null : plate;
+        if (single?.picture) parts.push(h('div', { class: 'row' }, plateThumb(f.file_id, single.index, plateTitle(single) || `${t('file.plate')} ${single.index}`),
+          plateTitle(single) ? h('strong', {}, plateTitle(single)) : null));
         parts.push(h('dl', { class: 'stats' },
           h('div', {}, h('dt', {}, t('file.print_time')), h('dd', {}, plate.hours ? t('file.hours', { n: fmt(plate.hours, 2) }) : '—')),
           h('div', {}, h('dt', {}, t('file.filament_total')), h('dd', {}, plate.grams ? `${fmt(plate.grams, 1)} g` : '—')),

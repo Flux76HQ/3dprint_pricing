@@ -1391,3 +1391,11 @@ input.mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .
 .printplan td input[type=datetime-local] { min-width: 12.5em; }
 .printplan tr.unknown > td, .printplan tr.unknown > th { background: color-mix(in srgb, #d9730d 6%, transparent); }
 .printplan .pill.warn { white-space: normal; }
+.printplan .plate-cell { display: flex; align-items: center; gap: 10px; }
+.printplan .plate-cell .cover-thumb { width: 48px; height: 48px; }
+
+/* The small picture of a build plate and, with a mouse over it, the same picture larger beside it (js/plate-thumb.js). */
+.plate-thumb .cover-thumb { object-fit: contain; }
+.plate-pop { position: fixed; z-index: 2000; width: min(320px, 80vw); padding: 6px; pointer-events: none; background: var(--surface-solid); border: 1px solid var(--lijn-strong);
+  border-radius: var(--radius); box-shadow: var(--shadow); }
+.plate-pop img { display: block; width: 100%; height: auto; border-radius: var(--radius-sm); background: #fff; }

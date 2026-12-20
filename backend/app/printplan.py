@@ -19,6 +19,7 @@ from datetime import datetime
 from flask import Blueprint, jsonify
 
 from .db import id_list
+from .files import with_details
 from .http import ApiError, json_body, login_required, pool
 
 bp = Blueprint("printplan", __name__, url_prefix="/api/print-plan")
@@ -51,6 +52,7 @@ def _entries_of(project, files: dict, quantity: int) -> list:
         for plate in plates:
             hours = plate.get("hours")
             out.append({"file_id": file_id, "filename": row["filename"], "plate": int(plate.get("index") or 0),
+                        "plate_name": plate.get("name") or "", "objects": plate.get("objects") or [], "picture": bool(plate.get("picture")),
                         "hours": round(float(hours) * quantity, 2) if hours else None, "unknown": None if hours else "no_time"})
     return out or [{"file_id": "", "filename": "", "plate": 0, "hours": None, "unknown": "no_file"}]
 
@@ -76,10 +78,11 @@ def overview():
                     projects[str(p["id"])] = p
                 names = {str(i) for p in projects.values() for i in (p["calc_files"] or ([p["file_id"]] if p["file_id"] else []))}
                 if names:
-                    for f in conn.execute("SELECT id, filename, analysis FROM print_files WHERE id IN (SELECT value FROM json_each(%s))", (id_list(names),)).fetchall():
+                    for f in conn.execute("SELECT id, filename, kind, stored_name, analysis FROM print_files WHERE id IN (SELECT value FROM json_each(%s))", (id_list(names),)).fetchall():
                         files[str(f["id"])] = f
             for row in conn.execute("SELECT order_id, project_id, file_id, plate, planned_start FROM print_plan WHERE order_id IN (SELECT value FROM json_each(%s))", (ids,)).fetchall():
                 plan[(str(row["order_id"]), row["project_id"], row["file_id"], row["plate"])] = row["planned_start"]
+    files = {k: with_details(v) for k, v in files.items()}               # a file stored before the names of the plates were read gets them now, once
     items = []
     for order in orders:
         oid = str(order["id"])
@@ -98,7 +101,7 @@ def overview():
             entries.append({"project_id": "", "project_name": "", "project_number": None, "quantity": 0, "file_id": "", "filename": "", "plate": 0,
                             "hours": None, "unknown": "no_model"})
         for e in entries:
-            items.append({**head, **e, "planned_start": plan.get((oid, e["project_id"], e["file_id"], e["plate"]))})
+            items.append({**head, "plate_name": "", "objects": [], "picture": False, **e, "planned_start": plan.get((oid, e["project_id"], e["file_id"], e["plate"]))})
     return jsonify({"items": items})
 
 
