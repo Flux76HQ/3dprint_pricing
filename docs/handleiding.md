@@ -77,7 +77,7 @@ afgerond op hele uren**: 3,06 uur rekent als 4 uur.
 **Zakelijk verkopen:** over de verkoopprijs (kostprijs + marge) komt **btw** (standaard 21%, per berekening aan te
 passen; 0 = geen btw). Inkoopprijzen voer je excl. btw in. De **verkoopprijs van een model** bepaal je in de berekening zelf: kostprijs, **marge**, **btw** en de
 **afronding** van de prijs incl. btw (op 5/10/50 cent, hele euro's of eindigend op ,95/,99; het veld *Prijs incl. btw afronden*): de prijs incl. btw wordt dan naar boven afgerond, je marge geldt als *minimum* en de btw wordt uit de ronde prijs gehaald. Een bestelling begint met die prijs (zie *Bestellingen en facturen*). Standaard btw en
-standaard afronding voor nieuwe modellen stel je in onder *Instellingen → Zakelijk → Btw en afronding* (het onderdeel *Zakelijk* zet je eerst aan onder *Instellingen → Algemeen*). Onder *Instellingen → Algemeen* kun je kostprijs, subtotalen en
+standaard afronding voor nieuwe modellen stel je in onder *Instellingen → Zakelijk → Btw en afronding*. Daar kies je ook de **valuta** (euro, Amerikaanse dollar, pond, enzovoort): alleen de weergave van bedragen en de factuur veranderen, bestaande prijzen worden niet omgerekend, en de SEPA-betaal-QR op de factuur verschijnt alleen bij euro's (het onderdeel *Zakelijk* zet je eerst aan onder *Instellingen → Algemeen*). Onder *Instellingen → Algemeen* kun je kostprijs, subtotalen en
 marge **blurren** op de berekeningenpagina (ook met de knop “Kosten verbergen” daar), handig als een klant meekijkt. Dat geldt ook in de lijstweergave: de bedragen in de kolom *Kostprijs* zijn dan onleesbaar, de verkoopprijs niet.
 
 ## Starten (Docker)

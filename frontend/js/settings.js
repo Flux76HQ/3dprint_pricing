@@ -2,7 +2,13 @@ import { aiLogCard, aiSettingsCard, aiUsageCard } from './ai-images.js';
 import { api, confirmWithPasskey, createPasskey, downloadFile, sendFile, upload } from './api.js';
 import { filamentLibraryCards } from './filament-library.js';
 import { iosSteps, installState, onInstallChange, promptInstall } from './install.js';
-import { formatDate, formatDateTime, formatTime, t } from './i18n.js';
+import { formatDate, formatDateTime, formatTime, getLocale, t } from './i18n.js';
+
+// The currencies the server accepts (`preferences.CURRENCIES`, kept equal by a test), each shown as "US dollar (USD)" in the language of the screen.
+const CURRENCIES = ['EUR', 'USD', 'GBP', 'CAD', 'AUD', 'CHF', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK'];
+const currencyName = (code) => {
+  try { return `${new Intl.DisplayNames(getLocale(), { type: 'currency' }).of(code)} (${code})`; } catch { return code; }
+};
 import { langSwitch } from './langswitch.js';
 import { integrationsCards } from './integrations.js';
 import { confirmIdentity, passwordCard } from './password.js';
@@ -1096,7 +1102,9 @@ export function settingsView(ctx, requested) {
             vatTimer = setTimeout(() => setPrefs({ vat_pct: v.replace(',', '.') }), 600);
           }, { list: 'vat-presets-settings' }), t('business.vat_hint')),
           field(t('business.rounding'), h('select', { onchange: (e) => setPrefs({ price_rounding: e.target.value }) },
-            ROUNDINGS.map(([v, l]) => h('option', { value: v, selected: (ctx.prefs.price_rounding || 'none') === v }, t(l)))))),
+            ROUNDINGS.map(([v, l]) => h('option', { value: v, selected: (ctx.prefs.price_rounding || 'none') === v }, t(l))))),
+          field(t('business.currency'), h('select', { onchange: (e) => setPrefs({ currency: e.target.value }) },
+            CURRENCIES.map((c) => h('option', { value: c, selected: (ctx.prefs.currency || 'EUR') === c }, currencyName(c)))), t('business.currency_hint'))),
         h('datalist', { id: 'vat-presets-settings' }, ['0', '9', '21'].map((v) => h('option', { value: v })))),
       companyCard(ctx), qrCard(ctx), invoiceLogoCard(), invoiceTemplateCard()],
     labels: () => [labelTemplatesCard(ctx)],

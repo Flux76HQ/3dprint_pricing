@@ -42,7 +42,7 @@ def test_both_languages_have_the_same_keys_and_the_same_placeholders(folder):
 @pytest.mark.parametrize("folder", [BACK / "lang", FRONT / "lang"], ids=["server", "screens"])
 def test_english_is_translated_not_copied(folder):
     nl, en = load(folder / "nl.json"), load(folder / "en.json")
-    same = sorted(k for k in nl if nl[k] == en[k] and len(nl[k]) > 14 and not k.endswith(("_ph", "_name")) and k != "push.test_title")
+    same = sorted(k for k in nl if nl[k] == en[k] and len(nl[k]) > 14 and not k.endswith(("_ph", "_name")) and k not in ("push.test_title", "calc.price_per_kg", "calc.price_per_kwh"))
     assert same == [], same
 
 

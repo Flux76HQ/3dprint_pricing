@@ -14,7 +14,7 @@ import { maybeShowInstallBanner } from './install.js';
 import { maybeOfferPush } from './push.js';
 import { goTo, installNativeBehaviour } from './pwa.js';
 import { BUILD } from './build.js';
-import { getLanguage, initLanguage, setLanguage, t } from './i18n.js';
+import { getLanguage, initLanguage, setCurrency, setLanguage, t } from './i18n.js';
 import { langSwitch } from './langswitch.js';
 import { applyNavGlass, h, icon, navIcon, navStyle, betaBadge, themeToggle, toast, versionLabel } from './ui.js';
 
@@ -62,6 +62,7 @@ function luminance(hex) {
 
 function applyPrefs() {
   const el = document.documentElement;
+  setCurrency(prefs.currency);
   if (prefs.theme === 'light' || prefs.theme === 'dark') el.setAttribute('data-theme', prefs.theme);
   else el.removeAttribute('data-theme');
   const accent = prefs.accent || ACCENTS[0][0];

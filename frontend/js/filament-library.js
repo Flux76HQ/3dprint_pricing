@@ -3,7 +3,7 @@ import { formatDate, formatDateTime, getLanguage, t } from './i18n.js';
 import { colourOf, spoolIcon } from './filament-ui.js';
 import { libraryConfig, libraryName, openForm } from './resources.js';
 import { mergeList } from './merge-plan.js';
-import { askText, confirmDialog, enhanceDialog, eur, fill, fmt, foldHead, h, icon, saveBlob, toast } from './ui.js';
+import { askText, confirmDialog, enhanceDialog, money, fill, fmt, foldHead, h, icon, saveBlob, toast } from './ui.js';
 import { spoolmanDbCard } from './spoolmandb.js';
 
 const norm = (v) => String(v || '').trim().toLowerCase();
@@ -19,7 +19,7 @@ function details(e) {
     `${fmt(e.roll_weight_g, 0)} g · ${fmt(e.diameter_mm)} mm`,
     e.print_temp_c != null ? `${e.print_temp_c} °C` : null,
     e.bed_temp_c != null ? `${t('filament.bed_temp_short')} ${e.bed_temp_c} °C` : null,
-    e.price != null ? `${t('library.price_short')} ${eur(e.price)}` : null,
+    e.price != null ? `${t('library.price_short')} ${money(e.price)}` : null,
   ].filter(Boolean).join(' · ');
 }
 
@@ -169,8 +169,8 @@ function invoiceDialog(invoice, onDone) {
         h('div', { class: 'item-head' }, spoolIcon(colourOf(line), 30),
           h('div', { class: 'grow' }, h('strong', {}, entryName(line)),
             h('p', { class: 'muted' }, [line.filament_id ? `${t('library.id_short')} ${line.filament_id}` : null, line.sku ? `${t('library.sku_short')} ${line.sku}` : null].filter(Boolean).join(' · ')),
-            h('p', { class: 'muted' }, t('library.invoice_price', { price: eur(line.price) })),
-            h('p', { class: 'muted' }, t('library.invoice_paid', { price: eur(line.paid) })),
+            h('p', { class: 'muted' }, t('library.invoice_price', { price: money(line.price) })),
+            h('p', { class: 'muted' }, t('library.invoice_paid', { price: money(line.paid) })),
             h('p', { class: 'muted' }, line.barcode ? t('library.invoice_barcode', { code: line.barcode }) : t('library.invoice_no_barcode')),
             line.library_id ? h('p', { class: 'muted' }, t('library.invoice_known')) : null)),
         h('div', { class: 'stack' },
@@ -299,7 +299,7 @@ function unclearDialog(counts, onDone) {
       h('ul', { class: 'plain-list' }, rows.map(({ roll, skip, options }) => h('li', { class: 'list-row' }, h('div', { class: 'stack pick-roll' },
         h('div', { class: 'item-head' }, spoolIcon(colourOf(roll), 30),
           h('div', { class: 'grow' }, h('strong', {}, libraryName(roll)),
-            h('p', { class: 'muted' }, [`${fmt(roll.roll_weight_g, 0)} g · ${fmt(roll.diameter_mm)} mm`, t('library.unclear_paid', { price: eur(roll.price) }),
+            h('p', { class: 'muted' }, [`${fmt(roll.roll_weight_g, 0)} g · ${fmt(roll.diameter_mm)} mm`, t('library.unclear_paid', { price: money(roll.price) }),
               t('library.unclear_left', { g: fmt(roll.remaining_g, 0) })].join(' · ')),
             h('p', { class: 'muted' }, roll.barcode ? t('library.invoice_barcode', { code: roll.barcode }) : t('library.unclear_roll_no_barcode')))),
         h('fieldset', { class: 'pick-list' }, h('legend', { class: 'muted' }, t('library.unclear_pick')),
@@ -332,7 +332,7 @@ function importsCard(state) {
         h('div', { class: 'cell-sub muted' }, [line.filament_id ? `${t('library.id_short')} ${line.filament_id}` : null, line.sku || null, line.barcode ? t('library.invoice_barcode', { code: line.barcode }) : null].filter(Boolean).join(' · '))))),
       h('td', { class: 'num' }, String(line.quantity)),
       h('td', { class: `num${line.rolls_added === line.quantity ? '' : ' strong'}` }, String(line.rolls_added)),
-      h('td', { class: 'num' }, line.paid_price != null ? eur(line.paid_price) : '—'),
+      h('td', { class: 'num' }, line.paid_price != null ? money(line.paid_price) : '—'),
       h('td', {}, outcome[line.library] || line.library)))),
     h('tfoot', {}, h('tr', {}, h('th', { scope: 'row' }, t('library.imports_sum')), h('td', { class: 'num strong' }, String(sum(lines, 'quantity'))),
       h('td', { class: 'num strong' }, String(sum(lines, 'rolls_added'))), h('td', {}), h('td', {})))));
@@ -341,7 +341,7 @@ function importsCard(state) {
       h('span', { class: 'badge' }, t('library.imports_rolls', { n: imp.rolls_added }))),
     h('p', { class: 'muted' }, t('library.imports_meta', { order: imp.order_number || '?', date: imp.invoice_date ? formatDate(imp.invoice_date, { dateStyle: 'medium' }) : '?',
       read: formatDateTime(imp.imported_at, { dateStyle: 'medium', timeStyle: 'short' }) })),
-    imp.invoice_total != null ? h('p', { class: 'muted' }, t('library.imports_totals', { total: eur(imp.invoice_total), lines: eur(imp.lines_total) })) : null,
+    imp.invoice_total != null ? h('p', { class: 'muted' }, t('library.imports_totals', { total: money(imp.invoice_total), lines: money(imp.lines_total) })) : null,
     table(imp.lines))) : h('p', { class: 'muted' }, t('library.imports_empty')));
   state.reloadImports = async () => {
     try { draw(await api('GET', '/api/filament-library/invoice-imports')); } catch (e) { fill(body, h('p', { class: 'error' }, e.message)); }

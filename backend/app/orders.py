@@ -591,7 +591,8 @@ def make_invoice(order_id):
         order, lines = _fetch(conn, order_id)
         if not invoice_docs.invoiced(lines):                            # nothing but packaging is nothing to put on an invoice
             raise ApiError(409, "invoice.no_lines")
-        business = preferences.shared(conn).get("business") or {}
+        shared = preferences.shared(conn)
+        business = {**(shared.get("business") or {}), "currency": shared.get("currency") or "EUR"}      # the invoice is written in the business's currency
         first = not order["invoice_number"]                          # the first time is the invoice being made; after that the same one, made again
         if first:
             today = date.today()

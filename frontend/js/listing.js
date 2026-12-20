@@ -3,7 +3,7 @@
 // and product pictures of the model taken over. Under it, everything put ready to place an advertisement by hand.
 import { api, upload } from './api.js';
 import { t } from './i18n.js';
-import { confirmDialog, enhanceDialog, eur, field, fill, foldHead, fmt, h, icon, numberInput, parseNum, toast } from './ui.js';
+import { confirmDialog, enhanceDialog, money, field, fill, foldHead, fmt, h, icon, numberInput, parseNum, toast } from './ui.js';
 
 // Where Marktplaats itself starts a new advertisement (the link behind its own "Plaats advertentie").
 const MARKTPLAATS_PLACE = 'https://link.marktplaats.nl/link/placead/start';
@@ -55,8 +55,8 @@ export function listingCard(projectId, source, opened = null) {
     const typed = state.price === '' ? null : parseNum(state.price);
     const under = typed !== null && typed < Number(now.cost);         // the cost price is without VAT and the typed price with: under it is under it either way
     advice.className = `hint${under ? ' error' : ''}`;
-    advice.textContent = [t('listing.advice', { price: eur(now.price) }),
-      under ? t('listing.under_cost', { price: eur(now.cost) }) : (typed !== null && typed < Number(now.price) ? t('listing.under_advice') : null)].filter(Boolean).join(' ');
+    advice.textContent = [t('listing.advice', { price: money(now.price) }),
+      under ? t('listing.under_cost', { price: money(now.cost) }) : (typed !== null && typed < Number(now.price) ? t('listing.under_advice') : null)].filter(Boolean).join(' ');
   }
 
   function move(index, by) {
