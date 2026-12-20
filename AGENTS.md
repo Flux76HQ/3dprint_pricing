@@ -228,9 +228,14 @@ PWA), `deploy/` (container entrypoint), `scripts/` (repo tooling), `homeassistan
   [`shared/guidelines/promotion-runbook.md`](https://github.com/Flux76HQ/App-Guidance/blob/main/shared/guidelines/promotion-runbook.md).
   Here: `beta` raises `VERSION` for every merged pull request (section 2), so the promotion does not change it: it carries the number `beta` already has, which is known before the merge
   (name it in the promotion pull request's body);
-  the release notes are made by the `docker` workflow from the changelog (`scripts/changelog.py notes`, English and Dutch, everything newer than the previous stable
-  release, with GitHub's own generated notes as the fallback when nothing is written), so step 2 of the runbook (curated notes first) is already done by the pull
-  requests that wrote the fragments, and the promotion pull request states "since the previous stable version" in its body; the owner's request
+  **the release notes exist before the build**: English first, Dutch second, both complete (step 2 of the runbook, App-Guidance `project-baseline.md` section 5).
+  By default the pull requests have written them (section 6q): `scripts/changelog.py release-notes` prints everything in `changelog/` that is newer than the previous
+  stable release, and the `docker` workflow publishes it as the release body. When the owner wants to word a release himself, the `## vX.Y.Z` section of `CHANGELOG.md`
+  (laid out like App-Guidance's `RELEASE_NOTE_TEMPLATE.md`, `python scripts/release_notes.py vX.Y.Z --check` prints it) wins over the generated text, as a pull request
+  into `beta` merged before the promotion. With neither the workflow **fails** (nothing is published; write the section or add the fragments on `beta`, promote again).
+  A beta release (`vX.Y.Z-beta.N`, a prerelease, the manual `release-beta` workflow from `beta`) gets notes too, always, English then Dutch, from the same two places
+  (the `## vX.Y.Z-beta.N` section of `CHANGELOG.md` wins, else the generated text for what is newer than the last stable release); the run fails without them, before tagging.
+  The beta *image* that `docker-beta` builds on every merge is a channel, not a release, so it needs no notes of its own; the owner's request
   covers both opening and merging it, merged with a merge commit once the checklist is green; the full test command is
   `cd backend && PYTHONPATH=. python -m pytest -q`, plus the frontend syntax check and `python -m unittest discover -s scripts -p "test_*.py"` from `ci.yml`.
   After the merge, check that release `vX.Y.Z` (the `VERSION` of `beta`) exists and is *latest* (the update check reads it, section 6e) and that the `latest` and `X.Y.Z` images were built.
@@ -583,8 +588,9 @@ pop-up, the screen under Settings → About and the GitHub release notes, so the
 - **The screens** (`frontend/js/whatsnew.js`, the `whatsnew.*` texts): after sign-in, the first time a release runs in a browser, a pop-up lists everything since the
   release last shown there (only the latest one when none was shown yet; remembered in `localStorage` under `pp-whatsnew-seen`, once, read or not; nothing for a
   development build). The button *Wat is er nieuw* on the *Updatecontrole* card in Settings → About (administrators, as the card itself) shows the whole history.
-- **The GitHub release notes** (`docker.yml`, `changelog.py notes`) are English then Dutch, newest version first, for everything newer than the previous stable
-  release, ending in the comparison link; when nothing is written for it GitHub generates them as before.
+- **The GitHub release notes** (`docker.yml` and `release-beta.yml` call `changelog.py release-notes`): a `## vX.Y.Z` section of `CHANGELOG.md` when somebody wrote one (it wins; `scripts/release_notes.py`),
+  otherwise what the fragments wrote: English then Dutch, newest version first, for everything newer than the previous **stable** release (`vX.Y.Z` tags only, betas do not count),
+  ending in the comparison link. With neither the workflow fails before anything is tagged; there is no fallback to GitHub's generated notes (App-Guidance `project-baseline.md` section 5: every release has notes).
 - Tests: `scripts/test_changelog.py` (validation, the pull request check, collecting, the notes), `backend/tests/test_whatsnew.py`. Never edit `VERSION` or write the
   number of the next release anywhere; the numbers come from the pipeline (section 2).
 

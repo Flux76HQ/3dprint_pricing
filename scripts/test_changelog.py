@@ -74,6 +74,36 @@ class NotesTest(RepoTestCase):
         self.assertEqual(changelog.notes("1.3.0", "owner/repo", "1.3.0", self.root), "")
 
 
+class ReleaseNotesTest(RepoTestCase):
+    """What the release workflows publish."""
+
+    def test_a_section_somebody_wrote_wins_over_the_generated_text(self):
+        changelog.write_release("1.3.0", "2026-12-01", [ENTRY], self.root)
+        self.write("CHANGELOG.md", "# Changelog\n\n## v1.3.0\n\n# English\nHand written.\n\n# Nederlands\nMet de hand.\n\n## v1.2.0\n\nOld.\n")
+        text = changelog.release_notes("v1.3.0", "1.2.0", "owner/repo", self.root / "CHANGELOG.md", self.root)
+        self.assertIn("Hand written.", text)
+        self.assertNotIn("A new screen", text)
+        self.assertNotIn("Old.", text)
+
+    def test_without_a_section_the_generated_text_is_used_and_a_beta_links_its_own_tag(self):
+        changelog.write_release("1.3.0", "2026-12-01", [ENTRY], self.root)
+        self.write("CHANGELOG.md", "# Changelog\n")
+        text = changelog.release_notes("v1.3.0-beta.1", "1.2.0", "owner/repo", self.root / "CHANGELOG.md", self.root)
+        self.assertIn("- A new screen", text)
+        self.assertIn("compare/v1.2.0...v1.3.0-beta.1", text)
+
+    def test_with_neither_there_is_nothing_and_the_command_refuses(self):
+        self.assertEqual(changelog.release_notes("v1.3.0", "1.2.0", "owner/repo", self.root / "missing.md", self.root), "")
+        old = changelog.sys.argv
+        changelog.sys.argv = ["changelog.py", "release-notes", "--tag", "v1.3.0", "--file", str(self.root / "missing.md")]
+        try:
+            with self.assertRaises(ValueError) as caught:
+                changelog.main()
+        finally:
+            changelog.sys.argv = old
+        self.assertIn("No release notes for v1.3.0", str(caught.exception))
+
+
 class ValidatingTheTreeTest(RepoTestCase):
     def test_a_versioned_file_names_its_version_and_has_a_day(self):
         self.write("changelog/1.3.0.json", json.dumps({"version": "1.4.0", "date": "2026-12-01", "entries": [ENTRY]}))

@@ -10,6 +10,8 @@ One source feeds three places, so they cannot disagree: the *What's new* pop-up 
   python scripts/changelog.py check [--base-ref origin/beta --labels a,b]   a pull request: fragments valid, and one added when code changed
   python scripts/changelog.py validate                                      every fragment and every versioned file is valid (a promotion)
   python scripts/changelog.py notes --repo OWNER/REPO [--previous X.Y.Z]    the GitHub release notes for what is newer than --previous, in Markdown
+  python scripts/changelog.py release-notes --tag vX.Y.Z[-beta.N] ...       what the release workflows publish: the `## <tag>` section of CHANGELOG.md when
+                                                                            someone wrote one (it wins), otherwise `notes`; exit 1 when there is neither
 
 The pull request does not know its version number (the pipeline gives it one after the merge), which is why it writes a fragment and not a
 versioned file, and why two pull requests never touch the same file. A pull request that has nothing worth telling (a refactor, a test) carries
@@ -132,6 +134,18 @@ def notes(previous: str, repo: str, current: str, root: Path = Path(".")) -> str
     return "\n".join(parts)
 
 
+def release_notes(tag: str, previous: str, repo: str, written_file: Path = Path("CHANGELOG.md"), root: Path = Path(".")) -> str:
+    """The body of the GitHub Release for `tag`: the section of CHANGELOG.md that somebody wrote for it (the owner wording a release himself), else the text the
+    pull requests wrote since the previous stable release. "" when there is neither; the workflow then stops before anything is tagged."""
+    from release_notes import section                                                       # the one reader of CHANGELOG.md (a copy of App-Guidance's template)
+
+    if written_file.exists():
+        text = section(written_file.read_text(encoding="utf-8"), tag)
+        if text:
+            return text + "\n"
+    return notes(previous, repo, tag.removeprefix("v"), root)
+
+
 def git(*args: str) -> str:
     return subprocess.run(["git", "--no-pager", *args], capture_output=True, text=True, check=True).stdout
 
@@ -165,6 +179,11 @@ def main() -> int:
     check.add_argument("--base-ref", default="origin/beta")
     check.add_argument("--labels", default="", help="comma separated labels of the pull request")
     sub.add_parser("validate")
+    release = sub.add_parser("release-notes")
+    release.add_argument("--tag", required=True)
+    release.add_argument("--repo", default="")
+    release.add_argument("--previous", default="", help="the last stable release: only what is newer is generated")
+    release.add_argument("--file", default="CHANGELOG.md")
     note = sub.add_parser("notes")
     note.add_argument("--repo", default="")
     note.add_argument("--previous", default="", help="the version of the previous release: only what is newer is in the notes")
@@ -176,6 +195,12 @@ def main() -> int:
         print(check_pull_request(args.base_ref, [x.strip() for x in args.labels.split(",") if x.strip()]))
     elif args.command == "validate":
         print(f"{validate_all()} changelog file(s) valid.")
+    elif args.command == "release-notes":
+        text = release_notes(args.tag, args.previous, args.repo, Path(args.file))
+        if not text.strip():
+            raise ValueError(f"No release notes for {args.tag}: there is no `## {args.tag}` section in {args.file} and nothing in {RELEASES}/ is newer than "
+                             f"{args.previous or 'the beginning'}. Write the section (English first, Dutch second) or add changelog fragments on beta, then run it again.")
+        sys.stdout.write(text)
     else:
         sys.stdout.write(notes(args.previous, args.repo, Path(args.version_file).read_text(encoding="utf-8").strip()))
     return 0
