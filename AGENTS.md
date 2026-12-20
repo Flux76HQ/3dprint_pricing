@@ -229,8 +229,9 @@ PWA), `deploy/` (container entrypoint), `scripts/` (repo tooling), `homeassistan
   **the release notes are written beforehand** (step 2 of the runbook): the `## vX.Y.Z` section of `CHANGELOG.md` for the `VERSION` that `beta` has, **English first, Dutch second**, both complete,
   laid out like App-Guidance's `RELEASE_NOTE_TEMPLATE.md`, as a pull request into `beta` merged before the promotion. The section covers everything since the previous stable version, grouped by what a user notices.
   `python scripts/release_notes.py vX.Y.Z --check` prints it; the `docker` workflow publishes it as the release body and **fails before anything is built when it is missing** (guard step), so a promotion without the section
-  publishes nothing (add the section on `beta`, promote again). The same rule applies to any beta that is cut as a prerelease (`vX.Y.Z-beta.N`): always notes, English then Dutch.
-  The beta channel itself is an image (`docker-beta`), not a release, so a merge into `beta` needs no notes of its own; the owner's request
+  publishes nothing (add the section on `beta`, promote again). A beta release (`vX.Y.Z-beta.N`, a prerelease) gets notes too, always, English then Dutch: the `## vX.Y.Z-beta.N` section of `CHANGELOG.md`
+  in the short beta form of the template, merged into `beta` first, then run the `release-beta` workflow from `beta` (it fails without the section, before tagging).
+  The beta *image* that `docker-beta` builds on every merge is a channel, not a release, so it needs no notes of its own; the owner's request
   covers both opening and merging it, merged with a merge commit once the checklist is green; the full test command is
   `cd backend && PYTHONPATH=. python -m pytest -q`, plus the frontend syntax check and `python -m unittest discover -s scripts -p "test_*.py"` from `ci.yml`.
   After the merge, check that release `vX.Y.Z` (the `VERSION` of `beta`) exists and is *latest* (the update check reads it, section 6e) and that the `latest` and `X.Y.Z` images were built.
