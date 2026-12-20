@@ -4,11 +4,16 @@ name: version-guardrails
 # two pull requests that each raise it collide as soon as the other merges. A pull request into beta that touches
 # it fails here with the fix. The promotion (beta into main) is the one pull request that carries a VERSION change,
 # because beta raised it since the last promotion; it only must not lower it.
+#
+# The `changelog-check` job is the same kind of guard for the changelog: a pull request that changes code adds a fragment
+# (`changelog.d/<name>.json`, what a user would notice, in Dutch and English) or carries the label `no-changelog`; the pipeline turns the
+# fragments into `changelog/<version>.json` when it raises the number (scripts/changelog.py). It also runs when a label is added or removed.
 on:
   pull_request:
     branches:
       - beta
       - main
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 jobs:
   enforce-version-bump:
@@ -25,4 +30,21 @@ jobs:
             python scripts/check_version_bump.py --base-ref origin/main --promotion
           else
             python scripts/check_version_bump.py --base-ref "origin/$BASE"
+          fi
+
+  changelog-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: A pull request into beta tells what changed for a user (or says why not); a promotion has only valid files
+        env:
+          BASE: ${{ github.base_ref }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          if [ "$BASE" = "main" ]; then
+            python scripts/changelog.py validate
+          else
+            python scripts/changelog.py check --base-ref "origin/$BASE" --labels "$LABELS"
           fi

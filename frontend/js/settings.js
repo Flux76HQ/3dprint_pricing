@@ -18,6 +18,7 @@ import { BUILD } from './build.js';
 import { sourceCards } from './sources.js';
 import { usersCards } from './users.js';
 import { checkRelease, initRelease, releaseStatus } from './release.js';
+import { openWhatsNew } from './whatsnew.js';
 import { checkForUpdate, loadedVersion } from './updates.js';
 
 // [value, label key]: labels are looked up when drawn, so they follow the language.
@@ -81,6 +82,7 @@ function updateCard() {
     if (BUILD.channel === 'beta') parts.push(h('p', { class: 'hint' }, t('release.beta')));
     const buttons = [];
     if (s?.enabled !== false) buttons.push(h('button', { class: 'btn primary', type: 'button', disabled: busy, onclick: check }, t('release.check')));
+    buttons.push(h('button', { class: 'btn', type: 'button', onclick: openWhatsNew }, t('whatsnew.button')));
     if (s?.url) buttons.push(h('a', { class: 'btn', href: s.url, target: '_blank', rel: 'noopener noreferrer' }, t('release.notes')));
     if (buttons.length) parts.push(h('div', { class: 'row' }, buttons));
     parts.push(h('p', { class: 'hint' }, t('release.privacy')));

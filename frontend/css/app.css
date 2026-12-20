@@ -467,6 +467,13 @@ html.standalone .sidebar { top: calc(12px + env(safe-area-inset-top)); height: c
 .pill.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); background: color-mix(in srgb, var(--ok) 12%, transparent); }
 .pill.warn { border-color: color-mix(in srgb, #d9730d 60%, transparent); background: color-mix(in srgb, #d9730d 14%, transparent); }
 .pill.error { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+/* What's new (whatsnew.js): one block per release, its entries listed under a New / Improved / Fixed pill. */
+.whatsnew-release h3 { margin: 0 0 8px; font-size: 1rem; }
+.whatsnew-release h3 .muted { font-weight: 400; font-size: .85rem; }
+.whatsnew-group { display: grid; gap: 6px; margin-bottom: 10px; justify-items: start; }
+.whatsnew-group ul { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
+dialog.whatsnew .row.end { margin-top: 16px; }
+.whatsnew-release + .whatsnew-release { border-top: 1px solid var(--rand); padding-top: 14px; }
 .about-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .about-head h2 { margin: 0; }
 .health-row { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: start; padding: 10px 0; border-top: 1px solid var(--lijn); }

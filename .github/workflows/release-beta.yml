@@ -1,7 +1,8 @@
 # Cuts a beta RELEASE (a prerelease `vX.Y.Z-beta.N`) from `beta`, run by hand when testers should get one.
 # The beta channel itself (the `beta` image, built on every merge by docker-beta) is not a release and needs no notes.
 # Every release has notes, a beta too, English first and Dutch second: the `## vX.Y.Z-beta.N` section of CHANGELOG.md
-# (scripts/release_notes.py). The run fails without it, before anything is tagged. Rules: App-Guidance project-baseline.md section 5.
+# (scripts/release_notes.py), or, when there is none, what the pull requests wrote in changelog.d since the last stable release (scripts/changelog.py).
+# The run fails without either, before anything is tagged. Rules: App-Guidance project-baseline.md section 5.
 name: Release beta
 
 on:
@@ -42,7 +43,9 @@ jobs:
       - name: Guard the release notes exist (English first, then Dutch)
         env:
           TAG: ${{ steps.tag.outputs.tag }}
-        run: python3 scripts/release_notes.py "${TAG}" --check > release-notes.md
+        run: |
+          previous="$(git tag --list | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"      # the last stable release; betas are not counted
+          python3 scripts/changelog.py release-notes --tag "${TAG}" --previous "${previous#v}" --repo "$GITHUB_REPOSITORY" > release-notes.md
       - name: Create the tag and the prerelease
         env:
           GH_TOKEN: ${{ github.token }}

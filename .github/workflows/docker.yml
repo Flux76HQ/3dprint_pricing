@@ -87,12 +87,16 @@ jobs:
           tags: |
             ${{ steps.image.outputs.name }}:latest
             ${{ steps.version.outputs.new == 'true' && format('{0}:{1}', steps.image.outputs.name, steps.version.outputs.version) || '' }}
+      # The notes of a stable release: the `## vX.Y.Z` section of CHANGELOG.md when someone wrote one (it wins: a promotion the owner wants to word
+      # himself), otherwise what the pull requests wrote in changelog.d, English then Dutch, for everything newer than the previous stable release
+      # (scripts/changelog.py; the same text the app shows after an update). The step fails when there is neither, as before.
       - name: Tag the release with notes
         if: steps.version.outputs.new == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/release_notes.py "v${{ steps.version.outputs.version }}" --check > release-notes.md
+          previous="$(git tag --list | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"      # the tag of this release does not exist yet
+          python3 scripts/changelog.py release-notes --tag "v${{ steps.version.outputs.version }}" --previous "${previous#v}" --repo "$GITHUB_REPOSITORY" > release-notes.md
           gh release create "v${{ steps.version.outputs.version }}" --target "${{ steps.bump.outputs.sha }}" \
             --title "v${{ steps.version.outputs.version }}" --notes-file release-notes.md
       # beta is where pull requests land and main only receives promotions from it, so beta has to carry the release commit main
