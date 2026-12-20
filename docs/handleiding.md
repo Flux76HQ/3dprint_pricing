@@ -774,13 +774,13 @@ Het menu *Omzet en marge* (onder *Verkoop*) laat zien wat je bestellingen hebben
 
 ### Printplanning
 
-Het menu *Printplanning* (onder *Verkoop*) is de lijst van alles wat nog geprint moet worden voor de bestellingen met de status **In behandeling**. Elke **plate** van elk model staat op een eigen regel, met de printtijd die de slicer voorspelde (uit het geslicete bestand van de berekening), en een link naar de bestelling. Een regel van 3 stuks print de plate 3 keer: de tijd is dan 3 maal die van de plate. Geef een plate een **start** (datum en tijd) en de kolom *Klaar* toont hoe laat hij af is; geplande plates staan bovenaan, op starttijd. Het kruisje naast de start haalt hem weer weg.
+Het menu *Printplanning* (onder *Verkoop*) is de lijst van alles wat nog geprint moet worden voor de bestellingen met de status **In behandeling**. Elke **plate** van elk model staat op een eigen regel, met de printtijd die de slicer voorspelde (uit het geslicete bestand van de berekening), en een link naar de bestelling. Een regel van 3 stuks print de plate 3 keer: elk stuk staat als **eigen regel** op de lijst (*Stuk 1 van 3*, *Stuk 2 van 3*, …), met de tijd van één plate en een eigen start. Geef een plate een **start** (datum en tijd) en de kolom *Klaar* toont hoe laat hij af is; geplande plates staan bovenaan, op starttijd. Het kruisje naast de start haalt hem weer weg.
 
 - Kan de printtijd niet worden gelezen (het model heeft geen printbestand, het bestand is niet geslicet, de slicer geeft geen tijd, of de bestelling heeft helemaal geen modelregel), dan staat de regel er toch, met een **waarschuwing**. Je kunt er wel een start aan hangen; er is dan geen eindtijd.
 - Heeft de plate in de slicer (Bambu Studio, OrcaSlicer) een **naam**, dan staat die vet op de regel; heeft hij er geen, dan staan de namen van de objecten die erop staan er (bijvoorbeeld *Vaas, Deksel*). Dat lees je zo ook in de keuzelijst *Plaat* bij het printbestand van een model. Namen en afbeelding worden bij het uploaden uit het bestand gelezen; een bestand dat eerder is opgeslagen krijgt ze de eerste keer dat het wordt getoond.
 - Heeft de slicer een **afbeelding** van de plate in het bestand gezet, dan staat die klein links op de regel (en bij het printbestand van het model). Met de muis erboven zie je hem groot in een pop-up, om te zien wat er echt op de plate ligt; aantikken (of klikken) opent hem in de afbeeldingenviewer.
 - Eigen regels (zoals verzendkosten), verpakking en optionele regels worden niet geprint en staan er dus niet.
-- Alleen de gekozen start wordt bewaard (tabel `print_plan`, ook in de back-up, formaatversie 13); de plates en tijden worden telkens uit de bestanden gelezen (`backend/app/printplan.py`, `GET`/`PUT /api/print-plan`).
+- Alleen de gekozen start wordt bewaard (tabel `print_plan`, ook in de back-up, formaatversie 14); de plates en tijden worden telkens uit de bestanden gelezen (`backend/app/printplan.py`, `GET`/`PUT /api/print-plan`).
 
 ## Bestellingen en facturen
 

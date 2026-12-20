@@ -27,13 +27,14 @@ def listed(owner):
     return res.get_json()["items"]
 
 
-def test_every_plate_of_a_model_in_progress_is_listed_with_its_time_times_the_quantity(owner):
+def test_every_plate_of_every_piece_of_a_model_in_progress_is_listed_with_its_own_time(owner):
     sliced = upload(owner, pf.sliced_3mf(), "lamp.3mf")
     lamp = model(owner, "Lamp", sliced)
     order = order_of(owner, [line("Lamp", 2, project_id=lamp["id"]), line("Verzending", 1, "6.05")])
     items = listed(owner)
-    assert [(i["order_id"], i["plate"], i["quantity"], i["unknown"]) for i in items] == [(order["id"], 1, 2, None), (order["id"], 2, 2, None)]
-    assert [i["hours"] for i in items] == [6.12, 2.0]                          # 11000 s = 3.06 h and 3600 s = 1 h, each twice
+    assert [(i["order_id"], i["copy"], i["plate"], i["quantity"], i["unknown"]) for i in items] == [
+        (order["id"], 1, 1, 2, None), (order["id"], 1, 2, 2, None), (order["id"], 2, 1, 2, None), (order["id"], 2, 2, 2, None)]
+    assert [i["hours"] for i in items] == [3.06, 1.0, 3.06, 1.0]               # 11000 s = 3.06 h and 3600 s = 1 h: a line of 2 is two entries, not one of double the time
     assert items[0]["project_name"] == "Lamp" and items[0]["filename"] == "lamp.3mf" and items[0]["planned_start"] is None
 
 
@@ -71,6 +72,21 @@ def test_a_start_can_be_set_changed_and_cleared_and_it_is_checked(owner):
     assert owner.put("/api/print-plan", json={**entry, "order_id": "00000000-0000-4000-8000-000000000000", "planned_start": "2026-12-21T09:30"}, headers=H).status_code == 404
 
 
+def test_each_piece_of_a_line_gets_its_own_start_and_a_start_from_before_the_pieces_is_the_first(owner):
+    sliced = upload(owner, pf.sliced_3mf(), "lamp.3mf")
+    lamp = model(owner, "Lamp", sliced)
+    order = order_of(owner, [line("Lamp", 2, project_id=lamp["id"])])
+    entry = {"order_id": order["id"], "project_id": lamp["id"], "file_id": sliced, "plate": 1}
+    owner.put("/api/print-plan", json={**entry, "planned_start": "2026-12-21T09:30"}, headers=H)               # no `copy`: the first piece
+    owner.put("/api/print-plan", json={**entry, "copy": 2, "planned_start": "2026-12-22T10:00"}, headers=H)
+    assert {(i["copy"], i["plate"]): i["planned_start"] for i in listed(owner)} == {(1, 1): "2026-12-21T09:30", (1, 2): None, (2, 1): "2026-12-22T10:00", (2, 2): None}
+    owner.put("/api/print-plan", json={**entry, "copy": 1, "planned_start": None}, headers=H)
+    assert {(i["copy"], i["plate"]): i["planned_start"] for i in listed(owner)}[(2, 1)] == "2026-12-22T10:00"      # clearing one piece leaves the other
+    assert owner.put("/api/print-plan", json={**entry, "copy": 0, "planned_start": "2026-12-21T09:30"}, headers=H).status_code == 400
+    doc = owner.get("/api/backup").get_json()
+    assert doc["print_plan"] == [{**entry, "copy": 2, "planned_start": "2026-12-22T10:00"}]
+
+
 def test_a_start_goes_with_its_order(owner):
     stl = upload(owner, pf.stl_binary(), "kubus.stl")
     cube = model(owner, "Kubus", stl)
@@ -88,7 +104,7 @@ def test_the_planned_starts_survive_a_backup_and_a_restore_and_bad_rows_are_refu
     entry = {"order_id": order["id"], "project_id": lamp["id"], "file_id": sliced, "plate": 1}
     owner.put("/api/print-plan", json={**entry, "planned_start": "2026-12-21T09:30"}, headers=H)
     doc = owner.get("/api/backup").get_json()
-    assert doc["print_plan"] == [{**entry, "planned_start": "2026-12-21T09:30"}]
+    assert doc["print_plan"] == [{**entry, "copy": 1, "planned_start": "2026-12-21T09:30"}]
     owner.put("/api/print-plan", json={**entry, "planned_start": None}, headers=H)
     assert {i["planned_start"] for i in listed(owner)} == {None}
     assert owner.post("/api/backup/restore", json=doc, headers=H).status_code == 200

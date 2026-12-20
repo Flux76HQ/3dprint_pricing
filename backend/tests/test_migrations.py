@@ -109,7 +109,7 @@ def test_the_orders_table_is_rebuilt_without_losing_an_order_a_line_or_an_invoic
 
     assert run_migrations(fresh_db) == ["0022_order_status_in_progress.sql", "0023_order_line_model_price.sql", "0024_invoice_imports.sql", "0025_customer_origin.sql",
                                         "0026_order_status_cancelled.sql", "0027_order_carrier_labels.sql", "0028_bambulab_id.sql", "0029_order_status_awaiting_payment.sql",
-                                        "0030_order_line_negative_margin.sql", "0031_item_stock.sql", "0032_print_plan.sql"]
+                                        "0030_order_line_negative_margin.sql", "0031_item_stock.sql", "0032_print_plan.sql", "0033_print_plan_copy.sql"]
 
     raw = _raw(fresh_db)
     for table, rows in want.items():

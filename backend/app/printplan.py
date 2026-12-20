@@ -8,11 +8,12 @@ time the person plans to start it on.
 * What cannot be read is **listed all the same, with `hours` empty** and a reason (`unknown`): a model without a sliced file (nothing says how long it
   takes), a sliced plate without a time, a model without any print file, and an order without a model line at all. The screen shows a warning on it;
   nothing is guessed from the calculation's hours.
-* Only the chosen start is kept (`print_plan`, migration 0032), by what the entry is (order, model, file, plate). The end is start plus time, worked out
+* Only the chosen start is kept (`print_plan`, migration 0032), by what the entry is (order, model, file, plate, copy). The end is start plus time, worked out
   in the browser from the two. An entry that is no longer listed (the order moved on, the file was replaced) keeps its row, which is harmless and comes
   back if the entry does; the row goes with its order.
 """
 import json
+import math
 import uuid
 from datetime import datetime
 
@@ -25,6 +26,7 @@ from .http import ApiError, json_body, login_required, pool
 bp = Blueprint("printplan", __name__, url_prefix="/api/print-plan")
 
 IN_PROGRESS = "in_behandeling"
+MAX_COPIES = 500                      # a piece of a line is an entry of its own: a typo of 100000 pieces must not make a page of that many rows
 
 
 @bp.before_request
@@ -37,8 +39,8 @@ def _analysis(raw) -> dict:
     return raw if isinstance(raw, dict) else (json.loads(raw) if raw else {})
 
 
-def _entries_of(project, files: dict, quantity: int) -> list:
-    """The plates of one model: [{file_id, filename, plate, hours, unknown}], one per plate with a time and one `unknown` per file or plate without."""
+def _entries_of(project, files: dict) -> list:
+    """The plates of one piece of a model: [{file_id, filename, plate, hours, unknown}], one per plate with a time and one `unknown` per file or plate without."""
     ids = [str(i) for i in (project["calc_files"] or [])] or ([str(project["file_id"])] if project["file_id"] else [])
     out = []
     for file_id in ids:
@@ -53,7 +55,7 @@ def _entries_of(project, files: dict, quantity: int) -> list:
             hours = plate.get("hours")
             out.append({"file_id": file_id, "filename": row["filename"], "plate": int(plate.get("index") or 0),
                         "plate_name": plate.get("name") or "", "objects": plate.get("objects") or [], "picture": bool(plate.get("picture")),
-                        "hours": round(float(hours) * quantity, 2) if hours else None, "unknown": None if hours else "no_time"})
+                        "hours": round(float(hours), 2) if hours else None, "unknown": None if hours else "no_time"})
     return out or [{"file_id": "", "filename": "", "plate": 0, "hours": None, "unknown": "no_file"}]
 
 
@@ -80,8 +82,8 @@ def overview():
                 if names:
                     for f in conn.execute("SELECT id, filename, kind, stored_name, analysis FROM print_files WHERE id IN (SELECT value FROM json_each(%s))", (id_list(names),)).fetchall():
                         files[str(f["id"])] = f
-            for row in conn.execute("SELECT order_id, project_id, file_id, plate, planned_start FROM print_plan WHERE order_id IN (SELECT value FROM json_each(%s))", (ids,)).fetchall():
-                plan[(str(row["order_id"]), row["project_id"], row["file_id"], row["plate"])] = row["planned_start"]
+            for row in conn.execute("SELECT order_id, project_id, file_id, plate, copy, planned_start FROM print_plan WHERE order_id IN (SELECT value FROM json_each(%s))", (ids,)).fetchall():
+                plan[(str(row["order_id"]), row["project_id"], row["file_id"], row["plate"], row["copy"])] = row["planned_start"]
     files = {k: with_details(v) for k, v in files.items()}               # a file stored before the names of the plates were read gets them now, once
     items = []
     for order in orders:
@@ -91,17 +93,21 @@ def overview():
         entries = []
         for project_id, quantity in lines[order["id"]].items():
             project = projects.get(project_id)
+            pieces = min(MAX_COPIES, max(1, math.ceil(quantity)))         # 2 pieces: every plate twice, as two entries
             if project is None:                                           # a calculation that is gone: the line has nothing to print from
-                entries.append({"project_id": project_id, "project_name": "", "project_number": None, "quantity": quantity,
-                                "file_id": "", "filename": "", "plate": 0, "hours": None, "unknown": "no_file"})
+                for copy in range(1, pieces + 1):
+                    entries.append({"project_id": project_id, "project_name": "", "project_number": None, "quantity": pieces, "copy": copy,
+                                    "file_id": "", "filename": "", "plate": 0, "hours": None, "unknown": "no_file"})
                 continue
-            for e in _entries_of(project, files, quantity):
-                entries.append({"project_id": project_id, "project_name": project["name"], "project_number": project["number"], "quantity": quantity, **e})
+            found = _entries_of(project, files)
+            for copy in range(1, pieces + 1):
+                for e in found:
+                    entries.append({"project_id": project_id, "project_name": project["name"], "project_number": project["number"], "quantity": pieces, "copy": copy, **e})
         if not entries:                                                   # nothing in the order is printed from a model: say so, once
-            entries.append({"project_id": "", "project_name": "", "project_number": None, "quantity": 0, "file_id": "", "filename": "", "plate": 0,
+            entries.append({"project_id": "", "project_name": "", "project_number": None, "quantity": 0, "copy": 1, "file_id": "", "filename": "", "plate": 0,
                             "hours": None, "unknown": "no_model"})
         for e in entries:
-            items.append({**head, "plate_name": "", "objects": [], "picture": False, **e, "planned_start": plan.get((oid, e["project_id"], e["file_id"], e["plate"]))})
+            items.append({**head, "plate_name": "", "objects": [], "picture": False, **e, "planned_start": plan.get((oid, e["project_id"], e["file_id"], e["plate"], e["copy"]))})
     return jsonify({"items": items})
 
 
@@ -120,21 +126,22 @@ def _start(value):
 
 @bp.put("")
 def set_start():
-    """Hang a start on one entry (or take it off with `planned_start: null`). The entry is named by `order_id`, `project_id`, `file_id` and `plate`, as listed."""
+    """Hang a start on one entry (or take it off with `planned_start: null`). The entry is named by `order_id`, `project_id`, `file_id`, `plate` and `copy` (1 when left out), as listed."""
     body = json_body()
     try:
         order_id = uuid.UUID(str(body.get("order_id")))
         plate = int(body.get("plate") or 0)
+        copy = int(1 if body.get("copy") is None else body["copy"])
     except (ValueError, TypeError):
         raise ApiError(400, "err.print_plan_entry") from None
     project_id, file_id = str(body.get("project_id") or ""), str(body.get("file_id") or "")
-    if len(project_id) > 40 or len(file_id) > 40 or not 0 <= plate <= 1000:
+    if len(project_id) > 40 or len(file_id) > 40 or not 0 <= plate <= 1000 or not 1 <= copy <= MAX_COPIES:
         raise ApiError(400, "err.print_plan_entry")
     start = _start(body.get("planned_start"))
     with pool().connection() as conn:
         if conn.execute("SELECT 1 FROM orders WHERE id = %s", (order_id,)).fetchone() is None:
             raise ApiError(404, "err.print_plan_order")
-        conn.execute("DELETE FROM print_plan WHERE order_id = %s AND project_id = %s AND file_id = %s AND plate = %s", (order_id, project_id, file_id, plate))
+        conn.execute("DELETE FROM print_plan WHERE order_id = %s AND project_id = %s AND file_id = %s AND plate = %s AND copy = %s", (order_id, project_id, file_id, plate, copy))
         if start:
-            conn.execute("INSERT INTO print_plan (order_id, project_id, file_id, plate, planned_start) VALUES (%s, %s, %s, %s, %s)", (order_id, project_id, file_id, plate, start))
+            conn.execute("INSERT INTO print_plan (order_id, project_id, file_id, plate, copy, planned_start) VALUES (%s, %s, %s, %s, %s, %s)", (order_id, project_id, file_id, plate, copy, start))
     return jsonify({"planned_start": start})
