@@ -9,7 +9,8 @@ import { fill, h, icon } from './ui.js';
 /** Text as it is compared in a search: lower case, without accents. */
 export const folded = (v) => String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const norm = (v) => String(v ?? '').trim().toLowerCase();
-const VIEW_LABELS = { tiles: 'list.view_tiles', list: 'list.view_list' };
+const VIEW_LABELS = { tiles: 'list.view_tiles', shelf: 'list.view_shelf', list: 'list.view_list' };
+const VIEW_ICONS = { tiles: 'view-tiles', shelf: 'view-shelf', list: 'view-list' };
 const many = (v) => (Array.isArray(v) ? v : [v]).map((x) => String(x ?? '').trim()).filter(Boolean);
 
 function remembered(id) {
@@ -25,12 +26,14 @@ function remembered(id) {
  *   pin       { match: (row, ref) => whether the row is what `setPin({ label, ref })` brought up }: a scanned code names one thing, so only that is listed,
  *             under a chip that says what it is and takes it away again
  *   filters   [{ key, label, all, value: (row) => text or texts }]: pull-downs, filled from the rows; each narrows what the next one offers
- *   chips     { label, all, options: [[value, label]], value: (row) => value }: one row of choices that is always in sight (the status of an order)
+ *   chips     { label, all, options: [[value, label]] or a function that gives them, value: (row) => value or values }: one row of choices that is always in sight (the status of an order); a row that has
+ *             several values (a kind of filament with sealed and open rolls) is under each of them
  *   sorts     [{ key, label, value: (row) => text or number, desc }]: the first is the order a first visit gets; `desc` starts it the other way round
  *   tie       (row) => text: the order of rows that are equal (their name)
  *   group     { label, key: (row) => text, head: (rows) => ({ icon, title, meta }) }: a switch that keeps the rows of one kind together
  *   columns   [{ label, cell: (row) => node or text, sort: a key of `sorts`, cls, wide: left out on a narrow screen }]
  *   tile      (row) => node; `tilesClass` is the class of the grid they are laid out in
+ *   shelf     (row) => an <li>: a row of the *shelf* view, one line per row with what it holds drawn along it (needs 'shelf' in `views`)
  *   href      (row) => address: a click anywhere on a row of the list opens it
  *   rowClass  (row) => class of a row in the list
  *   views     ['tiles', 'list'] (the first is what a first visit gets); one of them leaves the switch out
@@ -80,7 +83,8 @@ export function listView(config) {
   const filters = config.filters || [];
   const passes = (row, upTo = filters.length) => filters.slice(0, upTo).every((f) => !memory.filters[f.key]
     || many(f.value(row)).some((v) => norm(v) === memory.filters[f.key]));
-  const chipped = (row) => !config.chips || !memory.chip || String(config.chips.value(row)) === memory.chip;
+  const chipIs = (row, value) => many(config.chips.value(row)).includes(value);
+  const chipped = (row) => !config.chips || !memory.chip || chipIs(row, memory.chip);
   const pinned = (row) => !memory.pin || !config.pin || !!config.pin.match(row, memory.pin.ref);
   const activeFilters = () => filters.filter((f) => memory.filters[f.key]).length;
   const narrowed = () => words().length > 0 || activeFilters() > 0 || !!memory.chip || !!memory.pin;
@@ -161,8 +165,10 @@ export function listView(config) {
   const chips = config.chips ? h('div', { class: 'chips', role: 'group', 'aria-label': config.chips.label }) : null;
   function drawChips() {
     if (!chips) return;
-    const count = (value) => items.filter((row) => searched(row) && passes(row) && (!value || String(config.chips.value(row)) === value)).length;
-    fill(chips, [['', config.chips.all], ...config.chips.options].map(([value, label]) => h('button', { type: 'button', class: 'seg', 'aria-pressed': String(memory.chip === value),
+    const count = (value) => items.filter((row) => searched(row) && passes(row) && (!value || chipIs(row, value))).length;
+    const options = typeof config.chips.options === 'function' ? config.chips.options() : config.chips.options;       // a function: the choices may depend on what is known by now
+    if (memory.chip && !options.some(([value]) => value === memory.chip)) memory.chip = '';
+    fill(chips, [['', config.chips.all], ...options].map(([value, label]) => h('button', { type: 'button', class: 'seg', 'aria-pressed': String(memory.chip === value),
       onclick: () => { memory.chip = value; draw(); } }, label, h('span', { class: 'chip-count' }, String(count(value))))));
   }
 
@@ -191,7 +197,7 @@ export function listView(config) {
 
   const viewButtons = views.length > 1 ? h('div', { class: 'segmented view-switch', role: 'group', 'aria-label': t('list.view') },
     views.map((view) => h('button', { type: 'button', class: 'seg', 'data-view': view, title: t(VIEW_LABELS[view]), 'aria-label': t(VIEW_LABELS[view]),
-      onclick: () => { state.view = view; remember(); draw(); } }, icon(view === 'list' ? 'view-list' : 'view-tiles')))) : null;
+      onclick: () => { state.view = view; remember(); draw(); } }, icon(VIEW_ICONS[view])))) : null;
 
   const selectButton = select ? h('button', { type: 'button', class: 'btn tool', 'aria-pressed': 'false', title: t('list.select'), 'aria-label': t('list.select'),
     onclick: () => setSelecting(!selecting) }, icon('checklist'), h('span', {}, t('list.select'))) : null;
@@ -288,6 +294,10 @@ export function listView(config) {
     return h('div', { class: 'stack groups' }, groups.map((list) => h('section', { class: 'group' }, h('h2', { class: 'group-head' }, groupHead(list)), grid(list))));
   }
 
+  function shelf(rows) {
+    return h('ul', { class: 'shelf glass card' }, rows.map(config.shelf));
+  }
+
   // A click on a row opens it, unless it was on something that does its own thing (a link, a button, the status of an order).
   const open = (row) => (e) => {
     if (e.target.closest('a, button, select, input, label') || window.getSelection()?.toString()) return;
@@ -341,7 +351,7 @@ export function listView(config) {
         items.length ? h('button', { class: 'btn', type: 'button', onclick: clearAll }, t('filter.clear')) : null));
       return;
     }
-    fill(body, state.view === 'list' && config.columns ? table(rows) : tiles(rows));
+    fill(body, state.view === 'list' && config.columns ? table(rows) : (state.view === 'shelf' && config.shelf ? shelf(rows) : tiles(rows)));
   }
 
   const root = h('div', { class: 'list-view' }, tools, summary, body, bulk);

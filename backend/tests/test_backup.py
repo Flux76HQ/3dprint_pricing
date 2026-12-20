@@ -139,7 +139,7 @@ def test_the_download_is_a_json_attachment_with_every_section(owner):
     res = backup(owner)
     assert "attachment" in res.headers["Content-Disposition"] and res.headers["Content-Disposition"].endswith('.json"')
     doc = res.get_json()
-    assert doc["format"] == "printpricing-backup" and doc["format_version"] == 11 and doc["app_version"]
+    assert doc["format"] == "printpricing-backup" and doc["format_version"] == 13 and doc["app_version"]
     assert [len(doc[k]) for k in ("printers", "tariffs", "packaging", "parts", "accessories", "filament_library", "spools", "projects")] == [1, 1, 1, 1, 1, 1, 2, 1]
     assert doc["preferences"]["theme"] == "dark" and doc["includes_files"] is False and "files" not in doc
 
@@ -835,3 +835,17 @@ def test_a_damaged_customer_is_refused_before_anything_changes(owner, change):
     res = owner.post("/api/backup/restore", json=doc, headers=H)
     assert res.status_code == 400 and "Klanten" in res.get_json()["error"]
     assert order_snapshot(owner) == before
+
+
+def test_the_stock_of_items_and_what_orders_took_come_back_with_a_restore(owner):
+    from tests.test_domain_api import make
+    from tests.test_orders import line, new_order
+    box = make(owner, "/api/packaging", {"name": "Doos", "price": "0.50", "stock_delta": 10})
+    order = new_order(owner, [line("Doos", 4, "1.00", "21", cost_price="1.00", margin_pct="0", packaging=True, stock_kind="packaging", stock_item_id=box["id"])])
+    doc = backup(owner).get_json()
+    owner.patch(f"/api/packaging/{box['id']}", json={"stock_delta": 7}, headers=H)                # changed after the backup was made
+    post(owner, "/api/backup/restore", doc)
+    stock = lambda: Decimal([i for i in owner.get("/api/packaging").get_json() if i["id"] == box["id"]][0]["stock"])
+    assert stock() == 6                                                                           # what the backup held
+    owner.patch(f"/api/orders/{order['id']}/status", json={"status": "geannuleerd"}, headers=H)  # the restored order still knows what it took
+    assert stock() == 10
