@@ -1,4 +1,4 @@
-"""What the orders earned: the revenue, the cost and the margin that is left, over a week, a month or a year.
+"""What the orders earned: the revenue, the cost and the margin that is left, over a week, a month, a quarter, a year or a run of months (2 to 24).
 
 Worked out on the server from the stored orders, never in the browser (as the totals of an order are). Money is `Decimal`, each order is
 rounded to cents before orders are added, so the rows on the screen add up to the totals above them.
@@ -22,7 +22,10 @@ from .orders import compute_totals
 
 bp = Blueprint("reports", __name__, url_prefix="/api/reports")
 
-PERIODS = ("week", "month", "year")
+PERIODS = ("week", "month", "quarter", "year", "months")
+NOW_PERIODS = ("week", "month", "quarter", "year")      # the cards above the chart; `months` is only ever a window of its own
+MONTH_BUCKETS = ("quarter", "year", "months")            # a window cut up per month, the others per day
+MIN_MONTHS, MAX_MONTHS, DEFAULT_MONTHS = 2, 24, 3
 COUNTED = ("verstuurd", "afgehandeld")                # an order that is sent or done has earned its money
 NOT_YET = ("nieuw", "in_behandeling", "verwerkt")                        # counted only when asked for; a `geannuleerd` order is in neither list: it never earns anything
 CENT = Decimal("0.01")
@@ -39,15 +42,27 @@ def _money(value: Decimal) -> Decimal:
     return value.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
-def window(period: str, offset: int, today: date) -> tuple:
-    """The first and the last day of the week (Monday to Sunday), month or year that is `offset` periods from the one `today` is in."""
+def _month_window(first: int, last: int) -> tuple:
+    """The first and the last day of the months with index `year * 12 + month - 1` from `first` to `last`."""
+    (y1, m1), (y2, m2) = divmod(first, 12), divmod(last, 12)
+    return date(y1, m1 + 1, 1), date(y2, m2 + 1, calendar.monthrange(y2, m2 + 1)[1])
+
+
+def window(period: str, offset: int, today: date, count: int = DEFAULT_MONTHS) -> tuple:
+    """The first and the last day of the week (Monday to Sunday), month, quarter, year or run of `count` months (ending with the month `today`
+    is in) that is `offset` periods from the one `today` is in."""
     if period == "week":
         start = today - timedelta(days=today.weekday()) + timedelta(weeks=offset)
         return start, start + timedelta(days=6)
+    this_month = today.year * 12 + today.month - 1
     if period == "month":
-        index = today.year * 12 + today.month - 1 + offset
-        year, month = divmod(index, 12)
-        return date(year, month + 1, 1), date(year, month + 1, calendar.monthrange(year, month + 1)[1])
+        return _month_window(this_month + offset, this_month + offset)
+    if period == "quarter":
+        first = this_month - (today.month - 1) % 3 + 3 * offset
+        return _month_window(first, first + 2)
+    if period == "months":
+        last = this_month + offset * count
+        return _month_window(last - count + 1, last)
     year = today.year + offset
     return date(year, 1, 1), date(year, 12, 31)
 
@@ -85,9 +100,10 @@ def _sum(figures: list) -> dict:
 
 
 def _buckets(period: str, start: date, end: date, figures: list) -> list:
-    """The window cut up for the chart: a bar per day in a week or a month, per month in a year."""
-    if period == "year":
-        keys = [date(start.year, m, 1) for m in range(1, 13)]
+    """The window cut up for the chart: a bar per day in a week or a month, per month in a quarter, a year or a run of months."""
+    if period in MONTH_BUCKETS:
+        first, last = start.year * 12 + start.month - 1, end.year * 12 + end.month - 1
+        keys = [date(i // 12, i % 12 + 1, 1) for i in range(first, last + 1)]
         of = lambda d: date(d.year, d.month, 1)                              # noqa: E731
     else:
         keys = [start + timedelta(days=n) for n in range((end - start).days + 1)]
@@ -100,8 +116,9 @@ def _buckets(period: str, start: date, end: date, figures: list) -> list:
 
 @bp.get("/sales")
 def sales():
-    """The window the person looks at (`period` and `offset`, 0 = this one, -1 = the one before), cut up for the chart, with its orders,
-    and always the totals of this week, this month and this year next to it. `include_open=true` also counts orders that are not sent yet."""
+    """The window the person looks at (`period` and `offset`, 0 = this one, -1 = the one before; `period=months` is the last `count` months, 2 to 24,
+    and an offset moves it by that many months), cut up for the chart, with its orders, and always the totals of this week, month, quarter
+    and year next to it. `include_open=true` also counts orders that are not sent yet."""
     period = request.args.get("period", "month")
     if period not in PERIODS:
         raise ApiError(400, "err.report_period")
@@ -112,12 +129,20 @@ def sales():
     if abs(offset) > MAX_OFFSET:
         raise ApiError(400, "err.report_period")
     statuses = COUNTED + NOT_YET if request.args.get("include_open") in ("1", "true") else COUNTED
+    try:
+        count = int(request.args.get("count", str(DEFAULT_MONTHS)))
+    except ValueError:
+        raise ApiError(400, "err.report_period") from None
+    if period == "months" and not MIN_MONTHS <= count <= MAX_MONTHS:
+        raise ApiError(400, "err.report_period")
+    if period != "months":
+        count = DEFAULT_MONTHS
     today = date.today()
-    start, end = window(period, offset, today)
+    start, end = window(period, offset, today, count)
     with pool().read() as conn:
         figures = _order_figures(conn, start, end, statuses)
-        now = {p: _sum(_order_figures(conn, *window(p, 0, today), statuses)) for p in PERIODS}
-    return jsonify({"period": period, "offset": offset, "start": start.isoformat(), "end": end.isoformat(), "include_open": len(statuses) > len(COUNTED),
+        now = {p: _sum(_order_figures(conn, *window(p, 0, today), statuses)) for p in NOW_PERIODS}
+    return jsonify({"period": period, "offset": offset, "count": count, "start": start.isoformat(), "end": end.isoformat(), "include_open": len(statuses) > len(COUNTED),
                     "totals": _sum(figures), "buckets": _buckets(period, start, end, figures), "now": now,
                     "orders": [{**f, "order_date": f["order_date"].isoformat(), "revenue": str(f["revenue"]), "cost": str(f["cost"]),
                                 "margin": str(f["margin"])} for f in figures]})

@@ -2070,5 +2070,11 @@
  "group.title": "Group",
  "scan.pin": "Scanned: {name}",
  "scan.pin_clear": "Show everything again",
- "scan.spoolman_unknown": "This is the label of Spoolman spool {n}, but that roll is not in the app yet. Sync with Spoolman first."
+ "scan.spoolman_unknown": "This is the label of Spoolman spool {n}, but that roll is not in the app yet. Sync with Spoolman first.",
+ "sales.quarter": "Quarter",
+ "sales.quarter_short": "Q",
+ "sales.months": "Months",
+ "sales.months_count": "Number of months",
+ "sales.months_unit": "months",
+ "sales.this_quarter": "This quarter"
 }

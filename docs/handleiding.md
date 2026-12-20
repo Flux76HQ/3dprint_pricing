@@ -756,12 +756,12 @@ je omschrijving gaan naar OpenAI; wat daar mee gebeurt volgt hun voorwaarden.
 
 ## Omzet en marge
 
-Het menu *Omzet en marge* (onder *Verkoop*) laat zien wat je bestellingen hebben opgeleverd. Bovenaan staan de kaarten *Deze week*, *Deze maand* en *Dit jaar* met de **marge** en daaronder de omzet, de kosten en het aantal bestellingen. Eronder kies je een **week, maand of jaar**, loop je met de pijltjes naar een vorige of volgende periode (*Nu* springt terug) en zie je de totalen van die periode, een staafgrafiek (per dag, of per maand bij een jaar; het onderste, grijze deel is de kosten, het bovenste de marge, dus de hoogte is de omzet) en een tabel met de bestellingen en een totaalregel.
+Het menu *Omzet en marge* (onder *Verkoop*) laat zien wat je bestellingen hebben opgeleverd. Bovenaan staan de kaarten *Deze week*, *Deze maand*, *Dit kwartaal* en *Dit jaar* met de **marge** en daaronder de omzet, de kosten en het aantal bestellingen. Eronder kies je een **week, maand, kwartaal of jaar**, of **Maanden**: dan tik je zelf in hoeveel maanden (2 tot en met 24, bijvoorbeeld 2 of 4) en loopt de periode tot en met de huidige maand. Met de pijltjes loop je naar een vorige of volgende periode (*Nu* springt terug) en je ziet de totalen van die periode, een staafgrafiek (per dag, of per maand bij een kwartaal, een jaar of een aantal maanden; het onderste, grijze deel is de kosten, het bovenste de marge, dus de hoogte is de omzet) en een tabel met de bestellingen en een totaalregel.
 
 - **Omzet** is wat de klant betaalt **zonder btw**. **Kosten** zijn de kostprijs van de regels (filament, onderdelen, verpakking, printtijd en energie, zoals de berekening ze had toen de regel werd gemaakt) maal het aantal. **Marge** is omzet min kosten; *Marge van de omzet* is dat als percentage.
 - Een bestelling telt mee op haar **besteldatum** en alleen zodra ze op *Verstuurd* of *Afgehandeld* staat. Met de schakelaar *Ook bestellingen die nog niet verstuurd zijn* tellen *Nieuw*, *In behandeling* en *Verwerkt* ook mee. Een *Geannuleerde* bestelling telt nooit mee, ook niet met die schakelaar.
 - Een regel **zonder kostprijs** (een eigen regel, zoals verzendkosten) telt als omzet zonder kosten. Staat zo'n regel in de periode, dan zegt de pagina dat de marge daar iets te ruim is.
-- De server rekent alles uit (`backend/app/reports.py`, `GET /api/reports/sales`); een week loopt van maandag tot en met zondag.
+- De server rekent alles uit (`backend/app/reports.py`, `GET /api/reports/sales`); een week loopt van maandag tot en met zondag, een kwartaal is januari–maart, april–juni, juli–september of oktober–december. Met de pijltjes schuif je bij *Maanden* steeds op met het aantal maanden dat je koos (bij 4 maanden: de 4 maanden daarvoor).
 
 ## Bestellingen en facturen
 
