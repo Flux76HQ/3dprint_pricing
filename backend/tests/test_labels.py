@@ -1,6 +1,7 @@
 """Order labels: the sheets and layouts that can be chosen, the templates an administrator makes of them, and the PDF of one order's label."""
 import io
 import re
+import uuid
 from itertools import combinations
 
 import pytest
@@ -9,6 +10,7 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
 
 from app import i18n, labels
+from tests import carrier_labels as carrier_fixtures
 from tests.test_auth_api import H, post
 from tests.test_domain_api import owner                      # noqa: F401  (fixture)
 from tests.test_orders import business, new_order, pdf_images, picture, upload_logo
@@ -412,9 +414,16 @@ def many(owner, n, **template):
     return made, orders
 
 
-def batch(owner, template, slot=None, **query):
-    parts = [f"template={template['id']}"] + ([f"slot={slot}"] if slot is not None else []) + [f"{key}={value}" for key, value in query.items()]
-    return owner.get("/api/orders/labels?" + "&".join(parts), headers=H)
+def batch(owner, template, orders=None, slot=None, **body):
+    """The labels of these orders (their own labels, in this order) in one PDF; `items=[...]` says it per label, `body` the rest of the request."""
+    items = body.pop("items") if "items" in body else [{"order_id": order["id"], "kind": "own"} for order in orders or []]
+    return owner.post("/api/orders/labels", json={"template": template["id"], "items": items, **({"slot": slot} if slot is not None else {}), **body}, headers=H)
+
+
+def carrier_on(owner, order):
+    """Keep a made-up PostNL label on the order (its recipient is Pieter Testman)."""
+    res = owner.put(f"/api/orders/{order['id']}/carrier-label", data={"file": (io.BytesIO(carrier_fixtures.label()), "PostNL.pdf")}, headers=H, content_type="multipart/form-data")
+    assert res.status_code == 200, res.get_json()
 
 
 def who(page) -> list:
@@ -423,83 +432,108 @@ def who(page) -> list:
     return [text for _, _, text in named]
 
 
-def test_every_open_order_gets_its_label_on_the_places_of_a_sheet_one_after_the_other(owner):
+def test_every_order_asked_for_gets_its_label_on_the_places_of_a_sheet_one_after_the_other(owner):
     template, orders = many(owner, 6)
-    res = batch(owner, template)
+    res = batch(owner, template, orders)
     assert res.status_code == 200 and res.mimetype == "application/pdf" and res.data.startswith(b"%PDF")
     assert res.headers["X-Label-Count"] == "6" and re.fullmatch(r'attachment; filename="Labels-\d{4}-\d{2}-\d{2}\.pdf"', res.headers["Content-Disposition"])
     pages = pages_of(res.data)
     assert len(pages) == 2                                                                          # four places on a sheet: 4 and then 2
     assert who(pages[0]) == ["Klant 1", "Klant 2", "Klant 3", "Klant 4"] and who(pages[1]) == ["Klant 5", "Klant 6"]
     assert abs(float(PdfReader(io.BytesIO(res.data)).pages[1].mediabox.width) - A4[0]) < 0.5
-    assert [o["number"] for o in orders] == sorted(o["number"] for o in orders)
+
+
+def test_only_the_orders_picked_get_a_label_in_the_order_they_are_given(owner):
+    template, orders = many(owner, 4)
+    res = batch(owner, template, [orders[2], orders[0]])
+    assert res.headers["X-Label-Count"] == "2" and who(pages_of(res.data)[0]) == ["Klant 3", "Klant 1"]
+    assert who(pages_of(batch(owner, template, [orders[1], orders[1]]).data)[0]) == ["Klant 2", "Klant 2"]          # an order can have two (a label for each parcel)
 
 
 def test_the_first_label_goes_in_the_place_asked_for_and_the_places_before_it_stay_empty(owner):
-    template, _ = many(owner, 3)
-    pages = pages_of(batch(owner, template, slot=3).data)
+    template, orders = many(owner, 3)
+    pages = pages_of(batch(owner, template, orders, slot=3).data)
     assert len(pages) == 2
     assert who(pages[0]) == ["Klant 1", "Klant 2"] and all(y < A4[1] / 2 for _, y, _ in pages[0])                    # places 3 and 4: the bottom half
     assert who(pages[1]) == ["Klant 3"] and all(y > A4[1] / 2 and x < A4[0] / 2 for x, y, _ in pages[1])         # a new sheet starts at place 1: top left
 
 
 def test_exactly_a_full_sheet_makes_one_page_and_not_an_empty_second(owner):
-    template, _ = many(owner, 4)
-    assert len(PdfReader(io.BytesIO(batch(owner, template).data)).pages) == 1
-    assert len(PdfReader(io.BytesIO(batch(owner, template, slot=2).data)).pages) == 2
+    template, orders = many(owner, 4)
+    assert len(PdfReader(io.BytesIO(batch(owner, template, orders).data)).pages) == 1
+    assert len(PdfReader(io.BytesIO(batch(owner, template, orders, slot=2).data)).pages) == 2
 
 
 def test_a_label_in_a_batch_is_the_label_of_the_order_alone(owner):
     template, orders = many(owner, 2)
     alone = texts(label(owner, orders[1], template, 1).data)
-    together = [found for found in pages_of(batch(owner, template, slot=1).data)[0] if found[0] > A4[0] / 2 - 1 and found[1] > A4[1] / 2]               # place 2: top right
+    together = [found for found in pages_of(batch(owner, template, [orders[0], orders[1]]).data)[0] if found[0] > A4[0] / 2 - 1 and found[1] > A4[1] / 2]       # place 2: top right
     assert [text for _, _, text in together] == [text for _, _, text in alone]                      # the same words in the same order, drawn by the same layout
     assert all(abs((x - A4[0] / 2) - ax) < 0.01 and abs(y - ay) < 0.01 for (x, y, _), (ax, ay, _) in zip(together, alone))      # on place 2 instead of place 1: half a sheet to the right
 
 
-def test_only_the_open_orders_are_in_the_batch_unless_told_otherwise(owner):
-    from app import orders as orders_module, reservations
-    assert orders_module.OPEN_STATUSES == reservations.OPEN and "verstuurd" not in reservations.OPEN        # "open" is the app's own word for an order that is not sent yet
-    template, orders = many(owner, 7)
-    for order, status in zip(orders, ("nieuw", "wacht_op_betaling", "in_behandeling", "verwerkt", "verstuurd", "afgehandeld", "geannuleerd")):
-        assert owner.patch(f"/api/orders/{order['id']}/status", json={"status": status}, headers=H).status_code == 200
-    res = batch(owner, template)
-    assert res.headers["X-Label-Count"] == "4" and who(pages_of(res.data)[0]) == ["Klant 1", "Klant 2", "Klant 3", "Klant 4"]
-    res = batch(owner, template, status="verstuurd,geannuleerd")
-    assert res.headers["X-Label-Count"] == "2" and who(pages_of(res.data)[0]) == ["Klant 5", "Klant 7"]
-    assert batch(owner, template, status="nieuw").headers["X-Label-Count"] == "1"
-    assert batch(owner, template, status="nieuw,nieuw").headers["X-Label-Count"] == "1"            # a status named twice is one
+def test_the_carrier_label_of_an_order_takes_part_and_takes_a_place_of_its_own(owner):
+    template, orders = many(owner, 3)
+    carrier_on(owner, orders[1])
+    items = [{"order_id": orders[0]["id"], "kind": "own"}, {"order_id": orders[1]["id"], "kind": "carrier"}, {"order_id": orders[1]["id"], "kind": "own"},
+             {"order_id": orders[2]["id"], "kind": "own"}, {"order_id": orders[1]["id"], "kind": "carrier"}]
+    res = batch(owner, template, items=items)
+    assert res.status_code == 200 and res.headers["X-Label-Count"] == "5"
+    pages = pages_of(res.data)
+    assert len(pages) == 2
+    half_x, half_y = A4[0] / 2, A4[1] / 2
+    first = pages[0]
+    assert who(first) == ["Klant 1", "Klant 2", "Klant 3"]                                          # own labels, with a hole where the carrier's label is: place 2 (top right)
+    carrier_text = [(x, y) for x, y, text in first if text == carrier_fixtures.RECIPIENT[0]]
+    assert carrier_text and all(x > half_x and y > half_y for x, y in carrier_text)                   # on the second place, as large as it fits there
+    assert not [1 for x, y, text in first if x > half_x and y > half_y and text.startswith("Klant")]  # and nothing of an own label on that place
+    assert [text for _, _, text in pages[1] if text == carrier_fixtures.RECIPIENT[0]] and not who(pages[1])       # the fifth: a carrier's label on a new sheet, top left
+    assert all(x < half_x and y > half_y for x, y, _ in pages[1])
+    assert abs(float(PdfReader(io.BytesIO(res.data)).pages[0].mediabox.width) - A4[0]) < 0.5
+
+
+def test_a_carrier_label_the_order_does_not_have_is_refused_and_nothing_is_made(owner):
+    template, orders = many(owner, 1)
+    res = batch(owner, template, items=[{"order_id": orders[0]["id"], "kind": "carrier"}])
+    assert res.status_code == 404 and "label" in res.get_json()["error"].lower()
+
+
+def test_the_order_list_says_which_orders_have_a_carrier_label(owner):
+    _, orders = many(owner, 2)
+    carrier_on(owner, orders[1])
+    listed = {o["id"]: o["has_carrier_label"] for o in owner.get("/api/orders").get_json()}
+    assert listed == {orders[0]["id"]: False, orders[1]["id"]: True}
 
 
 def test_a_batch_that_cannot_be_made_says_why_and_makes_nothing(owner):
     template, orders = many(owner, 1)
-    assert batch(owner, template, slot=5).status_code == 400 and "4" in batch(owner, template, slot=5).get_json()["error"]
-    assert batch(owner, template, slot="x").status_code == 400
-    assert batch(owner, template, status="onbekend").status_code == 400
-    assert batch(owner, {"id": "nope"}).status_code == 404
-    owner.patch(f"/api/orders/{orders[0]['id']}/status", json={"status": "afgehandeld"}, headers=H)
-    none = batch(owner, template)
-    assert none.status_code == 404 and none.get_json()["error"] == "Er zijn geen bestellingen om labels voor te maken."
+    assert batch(owner, template, orders, slot=5).status_code == 400 and "4" in batch(owner, template, orders, slot=5).get_json()["error"]
+    assert batch(owner, template, orders, slot="x").status_code == 400
+    assert batch(owner, {"id": "nope"}, orders).status_code == 404
+    assert batch(owner, template, []).status_code == 404 and batch(owner, template, []).get_json()["error"] == "Er zijn geen bestellingen om labels voor te maken."
+    for bad in (None, "x", [1], [{"order_id": orders[0]["id"]}], [{"order_id": "nope", "kind": "own"}], [{"order_id": orders[0]["id"], "kind": "other"}]):
+        assert batch(owner, template, items=bad).status_code == 400, bad
+    assert batch(owner, template, items=[{"order_id": str(uuid.uuid4()), "kind": "own"}]).status_code == 404
 
 
 def test_a_batch_is_capped_and_the_cap_is_in_the_options(owner, monkeypatch):
-    template, _ = many(owner, 3)
+    template, orders = many(owner, 3)
     monkeypatch.setattr(labels, "MAX_BATCH", 2)
-    assert batch(owner, template).status_code == 400
+    assert batch(owner, template, orders).status_code == 400
     assert owner.get("/api/labels/options", headers=H).get_json()["max_batch"] == 2
     monkeypatch.setattr(labels, "MAX_BATCH", 3)
-    assert batch(owner, template).status_code == 200
+    assert batch(owner, template, orders).status_code == 200
 
 
 def test_the_batch_route_needs_a_session(client):
-    assert client.get("/api/orders/labels?template=x", headers=H).status_code == 401
+    assert client.post("/api/orders/labels", json={"template": "x", "items": []}, headers=H).status_code == 401
 
 
 def test_the_batch_follows_the_language_of_the_invoice_and_uses_the_fields_of_the_template(owner):
     business(owner, invoice_language="en")
     (template,) = templates(owner, {**TEMPLATE, "format": "a4_4up", "fields": {"order_number": False, "sender": False}})
-    new_order(owner)
-    said = " ".join(text for page in pages_of(batch(owner, template).data) for _, _, text in page)
+    order = new_order(owner)
+    said = " ".join(text for page in pages_of(batch(owner, template, [order]).data) for _, _, text in page)
     assert "Jan Jansen" in said and "Flux76 Prints" not in said and "Order " not in said and "Customer number K9999" in said
 
 

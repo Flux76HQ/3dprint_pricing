@@ -16,7 +16,7 @@ const statusLabel = (s) => t(STATUS_KEYS[s]);
 // A date without a time is a day on the calendar, not a moment in UTC: noon keeps it on that day in every time zone.
 const dateFmt = (v) => (v ? formatDate(`${v}T12:00:00`, { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 const today = () => new Date().toLocaleDateString('sv-SE');          // YYYY-MM-DD in the local time zone
-// The stages of an order that is not sent yet: what "all open orders" means (the same as `OPEN_STATUSES` on the server, which has the last word).
+// The stages of an order that is not sent yet: the orders the label dialog lists to begin with (the same list as `reservations.OPEN` on the server).
 const OPEN_STATUSES = ['nieuw', 'wacht_op_betaling', 'in_behandeling', 'verwerkt'];
 
 const stat = (label, value) => h('div', {}, h('dt', {}, label), h('dd', {}, value));
