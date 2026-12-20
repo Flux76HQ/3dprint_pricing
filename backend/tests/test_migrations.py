@@ -220,6 +220,7 @@ def test_an_order_line_can_have_a_negative_margin_after_its_table_is_rebuilt_wit
     work = tmp_path / "migrations-before-discount"
     shutil.copytree(MIGRATIONS_DIR, work, ignore=shutil.ignore_patterns("__pycache__"))
     (work / "0030_order_line_negative_margin.sql").unlink()
+    (work / "0031_item_stock.sql").unlink()                                                            # a later migration: it is applied after the rebuild
     run_migrations(fresh_db, work)
     _orders_with_everything(fresh_db)
     raw = _raw(fresh_db)
@@ -229,10 +230,10 @@ def test_an_order_line_can_have_a_negative_margin_after_its_table_is_rebuilt_wit
     want = raw.execute("SELECT * FROM order_lines ORDER BY 2, 3").fetchall()
     raw.close()
 
-    assert run_migrations(fresh_db) == ["0030_order_line_negative_margin.sql"]
+    assert run_migrations(fresh_db) == ["0030_order_line_negative_margin.sql", "0031_item_stock.sql"]
 
     raw = _raw(fresh_db)
-    assert raw.execute("SELECT * FROM order_lines ORDER BY 2, 3").fetchall() == want and len(want) == 4        # every column of every row, as it was
+    assert raw.execute("SELECT * FROM order_lines ORDER BY 2, 3").fetchall() == [(*row, "", "") for row in want] and len(want) == 4        # every column of every row, as it was
     assert raw.execute("UPDATE order_lines SET margin_pct = -100 WHERE position = 0").rowcount == 2
     with pytest.raises(sqlite3.IntegrityError):                                                        # a discount of more than the whole price is none
         raw.execute("UPDATE order_lines SET margin_pct = -100.01 WHERE position = 1")

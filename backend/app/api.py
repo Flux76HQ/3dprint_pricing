@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 
 from flask import Blueprint, g, jsonify, request
 
-from . import colour_codes, filament_groups, invoice_docs, invoice_numbers, labels, lowstock, preferences, push, reservations, stock
+from . import colour_codes, filament_groups, invoice_docs, invoice_numbers, labels, lowstock, preferences, push, reservations, stock, stock_items
 from .calc import PART_UNITS, ROUNDINGS, calculate
 from .db import id_list, next_number
 from .http import ApiError, config, json_body, login_required, pool, require_admin
