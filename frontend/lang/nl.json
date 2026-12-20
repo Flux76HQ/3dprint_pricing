@@ -1167,6 +1167,8 @@
  "notify.low_stock": "Voorraadmelding",
  "notify.low_stock_hint": "Zet bij een rol (Wijzigen) aan dat je een melding wilt voor dat filament. Rollen met dezelfde barcode tellen samen: drie rollen van 1 kg zijn samen 3 kg. Je krijgt één melding zodra het totaal onder de drempel zakt; een nieuwe volgt pas als het er tussendoor weer boven kwam.",
  "notify.not_configured": "Meldingen zijn nog niet ingesteld op de server (VAPID-sleutels ontbreken; zie de README).",
+ "notify.print_done": "Print klaar",
+ "notify.print_done_hint": "Een melding zodra een printer klaar is met printen, zodat je de volgende kunt starten. Werkt voor de printers die je onder Printers aan een Bambu Lab-printer hebt gekoppeld (via HaspelSync of de Bambu-cloud); de server houdt de printers daarvoor in de gaten zolang dit aanstaat. Een print die mislukt of wordt gestopt geeft geen melding.",
  "notify.quiet": "Stille uren",
  "notify.quiet_hint": "Meldingen binnen deze tijden worden vastgehouden en daarna alsnog afgeleverd. De app ziet de Focus-stand van je toestel niet, dus zet hier hetzelfde rooster als je slaap-Focus. Focus of Niet storen doorbreken stel je zelf in op je toestel; de app probeert dat niet.",
  "notify.quiet_on": "Meldingen vasthouden tijdens stille uren",

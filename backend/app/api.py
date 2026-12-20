@@ -702,6 +702,8 @@ def validated_preferences(body: dict) -> dict:
         prefs["navbar_glass"] = value
     if "sidebar_collapsed" in body:
         prefs["sidebar_collapsed"] = boolean("f.sidebar")(body["sidebar_collapsed"])
+    if "notify_print_done" in body:                                # a message when a print is finished (printdone.py)
+        prefs["notify_print_done"] = boolean("f.notify_print_done")(body["notify_print_done"])
     if "low_stock" in body:
         prefs["low_stock"] = _validated_low_stock(body["low_stock"])
     if "business" in body:

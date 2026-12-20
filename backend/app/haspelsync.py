@@ -457,6 +457,19 @@ def printers():
     return jsonify(result["value"])
 
 
+def watch_views(serials) -> dict:
+    """The view of each printer by serial number, for the print-finished notification (`printdone.py`); `None` for a printer HaspelSync does not answer for.
+    The same short memory as the Printers page, and when it is the address that fails the printers after the first are not asked."""
+    url, out = settings()["url"], {}
+    for serial in serials:
+        result = _answer((url, serial), lambda serial=serial: fetch_view(serial))
+        out[serial] = result.get("value")
+        if "error" in result and result["error"].host_wide:
+            out.update({s: None for s in serials})
+            break
+    return out
+
+
 @bp.get("/live")
 def live():
     """The running print and the filament of every printer here that names a printer of HaspelSync. A printer HaspelSync does not answer for carries `error`,
