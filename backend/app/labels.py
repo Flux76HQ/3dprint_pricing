@@ -17,7 +17,7 @@ Two things are chosen, and both are a list that grows by one entry (never by a c
 
 Besides its own label an order can hold **the carrier's label**: the PDF PostNL sends for a parcel (through Marktplaats, for instance), uploaded on the order (dropped,
 pasted or picked) and kept with it (`order_carrier_labels`). It is printed on the same sheets, in the place the person picks: `render_carrier` puts its page into
-that place, as large as fits and centred, so the sheet, the places and the way a half-used sheet moves on are the ones above; the template's layout and fields
+that place, as large as fits and centred (a label that comes on an A4 page with white round it is first cut down to the label: `carrier_clean`), so the sheet, the places and the way a half-used sheet moves on are the ones above; the template's layout and fields
 are not used, the carrier's label says what it says. It is never drawn again from the order, only placed.
 
 A **label template** is a name for one such choice: `{id, name, format, layout, fields}`. The templates are kept in the business's shared preferences
@@ -36,7 +36,7 @@ from io import BytesIO
 
 from flask import Blueprint, jsonify
 from pypdf import PdfReader, PdfWriter, Transformation
-from pypdf.generic import NameObject
+from pypdf.generic import NameObject, RectangleObject
 from reportlab.lib import colors
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader, simpleSplit
@@ -432,6 +432,125 @@ def carrier_filename(name) -> str:
     return cleaned or "label.pdf"
 
 
+def _matrix_times(m: tuple, n: tuple) -> tuple:
+    """The matrix that does `m` first and then `n` (PDF writes a transformation as (a, b, c, d, e, f); a point is a row)."""
+    a, b, c, d, e, f = m
+    p, q, r, s, t, u = n
+    return (a * p + b * r, a * q + b * s, c * p + d * r, c * q + d * s, e * p + f * r + t, e * q + f * s + u)
+
+
+def _content_box(page) -> "tuple | None":
+    """(left, bottom, right, top) of everything the page draws, in the page's own coordinates, or None when that cannot be told (nothing drawn, or something this
+    does not follow). It follows the content stream: the matrix (`q`, `Q`, `cm`), paths that are painted (a path that ends in `n` is only a clip and draws nothing),
+    images and forms placed with `Do`, and text, whose width is only estimated (0.6 of the size per character: the box is an upper bound, never a measurement, and
+    cutting too wide only leaves a little white)."""
+    ink, stack, ctm, path = [], [], (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), []
+    tm = tlm = ctm
+    size = leading = 0.0
+    resources = page.get("/Resources")
+    xobjects = resources.get_object().get("/XObject") if resources is not None else None
+
+    def at(matrix, x, y):
+        return (x * matrix[0] + y * matrix[2] + matrix[4], x * matrix[1] + y * matrix[3] + matrix[5])
+
+    def corners(matrix, x, y, w, h):
+        return [at(matrix, x, y), at(matrix, x + w, y), at(matrix, x, y + h), at(matrix, x + w, y + h)]
+
+    def show(count):
+        nonlocal tm
+        width = count * size * 0.6
+        ink.extend(corners(_matrix_times(tm, ctm), 0, -0.25 * size, width, 1.25 * size))
+        tm = _matrix_times((1.0, 0.0, 0.0, 1.0, width, 0.0), tm)
+
+    def next_line():
+        nonlocal tm, tlm
+        tm = tlm = _matrix_times((1.0, 0.0, 0.0, 1.0, 0.0, -leading), tlm)
+
+    for operands, operator in page.get_contents().operations:
+        v = [float(x) for x in operands] if operator in (b"cm", b"re", b"m", b"l", b"c", b"v", b"y", b"Td", b"TD", b"Tm", b"TL") else operands
+        if operator == b"q":
+            stack.append((ctm, size, leading))
+        elif operator == b"Q":
+            ctm, size, leading = stack.pop() if stack else (ctm, size, leading)
+        elif operator == b"cm":
+            ctm = _matrix_times(tuple(v), ctm)
+        elif operator == b"re":
+            path += corners(ctm, *v)
+        elif operator in (b"m", b"l", b"c", b"v", b"y"):
+            path += [at(ctm, v[i], v[i + 1]) for i in range(0, len(v), 2)]
+        elif operator in (b"S", b"s", b"f", b"F", b"f*", b"B", b"B*", b"b", b"b*"):
+            ink, path = ink + path, []
+        elif operator == b"n":
+            path = []
+        elif operator == b"Do":
+            xobject = xobjects[operands[0]].get_object() if xobjects is not None and operands[0] in xobjects else None
+            if xobject is None:
+                return None                                                 # a thing placed that cannot be found: the whole page may be it
+            if xobject.get("/Subtype") == "/Form":
+                form = [float(x) for x in xobject.get("/BBox", [0, 0, 1, 1])]
+                inner = tuple(float(x) for x in xobject.get("/Matrix", [1, 0, 0, 1, 0, 0]))
+                ink += corners(_matrix_times(inner, ctm), form[0], form[1], form[2] - form[0], form[3] - form[1])
+            else:
+                ink += corners(ctm, 0, 0, 1, 1)                             # an image is the unit square, put in place by the matrix
+        elif operator == b"BT":
+            tm = tlm = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+        elif operator == b"Tf":
+            size = abs(float(operands[1]))
+        elif operator == b"TL":
+            leading = v[0]
+        elif operator in (b"Td", b"TD"):
+            tm = tlm = _matrix_times((1.0, 0.0, 0.0, 1.0, v[0], v[1]), tlm)
+            leading = -v[1] if operator == b"TD" else leading
+        elif operator == b"Tm":
+            tm = tlm = tuple(v)
+        elif operator == b"T*":
+            next_line()
+        elif operator == b"Tj":
+            show(len(operands[0]))
+        elif operator == b"TJ":
+            show(sum(len(part) for part in operands[0] if isinstance(part, (bytes, str))))
+        elif operator in (b"'", b'"'):
+            next_line()
+            show(len(operands[-1]))
+    if not ink:
+        return None
+    xs, ys = [x for x, _ in ink], [y for _, y in ink]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+CROP_BELOW = 0.85              # a page whose drawing is narrower or lower than this much of the page is cut down to its drawing (see `_crop_to_content`)
+CROP_PAD = 2.0                 # points kept clear round the drawing when it is cut out: the width of a line is not in the coordinates of its path
+
+
+def _crop_to_content(page) -> None:
+    """PostNL's label does not always come as a page of its own: the one printed from Marktplaats is an A4 page with the 10 x 15 cm label, in its frame, in the
+    upper part and nothing else, so the page as a whole would be placed in a place of a sheet and the label would come out half the size it can be. When the
+    drawing fills less than `CROP_BELOW` of the page in either direction, the box of the page (media and crop box, which is what a viewer shows and what
+    merging clips to) is made the drawing's, so the label is what is placed. A label that is a page of its own (its drawing fills the page) is left alone, and
+    so is a page whose drawing cannot be followed: cutting is only ever an improvement, never a reason to refuse a label. Cutting a page that was cut gives the
+    same page (what is left fills it), which restoring a backup needs."""
+    try:
+        found = _content_box(page)
+    except Exception:
+        return
+    if found is None:
+        return
+    media = page.mediabox
+    left, bottom = max(found[0] - CROP_PAD, float(media.left)), max(found[1] - CROP_PAD, float(media.bottom))
+    right, top = min(found[2] + CROP_PAD, float(media.right)), min(found[3] + CROP_PAD, float(media.top))
+    if right - left < 1 or top - bottom < 1:
+        return
+    if right - left >= CROP_BELOW * float(media.width) and top - bottom >= CROP_BELOW * float(media.height):
+        return
+    page.mediabox = page.cropbox = RectangleObject((left, bottom, right, top))
+    for key in ("/TrimBox", "/BleedBox", "/ArtBox"):
+        if key in page:
+            del page[NameObject(key)]
+    parent = page.raw_get("/Parent")                                        # written last, as a page that is read and copied again has it: the same bytes come out
+    del page[NameObject("/Parent")]
+    page[NameObject("/Parent")] = parent
+
+
 def carrier_clean(content: bytes) -> bytes:
     """A carrier's label as it is kept: a new one-page PDF made from the page of an upload. The upload is untrusted (like a print file or an invoice template):
     it is read by pypdf only, capped in size, and it must be exactly one page, because a PDF of two would silently lose a label (a parcel of two collo has
@@ -458,6 +577,7 @@ def carrier_clean(content: bytes) -> bytes:
             page.transfer_rotation_to_content()                             # and what is kept must come out the same when it is cleaned again (restoring a backup does)
         if not (float(page.mediabox.width) > 0 and float(page.mediabox.height) > 0):
             raise ApiError(400, "label.err_carrier_pdf")
+        _crop_to_content(page)
         out = BytesIO()
         writer.write(out)
     except ApiError:
