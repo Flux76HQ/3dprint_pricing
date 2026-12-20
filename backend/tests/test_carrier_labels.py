@@ -19,6 +19,7 @@ from tests.test_orders import new_order
 from tests.test_users import join_with_passkey
 
 LABEL = fixtures.label()
+ON_A4 = fixtures.on_a4()
 MARGIN = 4 * mm                                              # kept clear round the label inside its place (a decision of the design: a change of it is a change here too)
 
 
@@ -59,6 +60,7 @@ def assert_placed(sheet_pdf: bytes, source_pdf: bytes, sheet: "labels.Sheet", sl
     x, top, width, height = sheet.slots[slot - 1]                                        # in mm from the top left corner of the page
     box_x, box_y, box_w, box_h = x * mm, (sheet.page_mm[1] - top - height) * mm, width * mm, height * mm
     w, h = size_of(source_pdf)
+    origin_x, origin_y = shown(source_pdf)[:2]                                           # the source's coordinates are counted from the corner of the page, its box may start elsewhere
     scale = min((box_w - 2 * MARGIN) / w, (box_h - 2 * MARGIN) / h)
     left, bottom = box_x + (box_w - w * scale) / 2, box_y + (box_h - h * scale) / 2
     assert left >= box_x + MARGIN - 0.01 and bottom >= box_y + MARGIN - 0.01                         # inside the place, with the margin
@@ -66,7 +68,13 @@ def assert_placed(sheet_pdf: bytes, source_pdf: bytes, sheet: "labels.Sheet", sl
     source, found = {t: (x, y) for x, y, t in texts(source_pdf)}, {t: (x, y) for x, y, t in texts(sheet_pdf)}
     assert source and set(found) == set(source)                                               # all of it is there, and nothing else
     for text, (x, y) in found.items():
-        assert x == pytest.approx(left + source[text][0] * scale, abs=0.5) and y == pytest.approx(bottom + source[text][1] * scale, abs=0.5), text
+        assert x == pytest.approx(left + (source[text][0] - origin_x) * scale, abs=0.5) and y == pytest.approx(bottom + (source[text][1] - origin_y) * scale, abs=0.5), text
+
+
+def shown(pdf: bytes) -> tuple:
+    """(left, bottom, right, top) of the box a viewer shows of the first page, in points."""
+    box = PdfReader(io.BytesIO(pdf)).pages[0].mediabox
+    return tuple(float(v) for v in (box.left, box.bottom, box.right, box.top))
 
 
 # --- keeping it on the order -------------------------------------------------------------------------------------
@@ -129,7 +137,8 @@ def test_a_page_that_is_stored_turned_is_kept_upright_with_its_content_turned_wi
         assert place == pytest.approx(where(*flat[text], w, h), abs=0.01), text
 
 
-@pytest.mark.parametrize("content", [LABEL, fixtures.turned(LABEL, 90), fixtures.turned(LABEL, 270), fixtures.with_extras(LABEL)], ids=["plain", "a-quarter", "three-quarters", "extras"])
+@pytest.mark.parametrize("content", [LABEL, fixtures.turned(LABEL, 90), fixtures.turned(LABEL, 270), fixtures.with_extras(LABEL), ON_A4, fixtures.turned(ON_A4, 90), fixtures.moved(ON_A4, 30, 50)],
+                         ids=["plain", "a-quarter", "three-quarters", "extras", "on-a4", "on-a4-a-quarter", "on-a4-moved"])
 def test_what_is_kept_comes_out_the_same_when_it_is_cleaned_again(content):
     """Restoring a backup cleans every label again: the label in the file must come back as it was, not changed a little each time."""
     once = labels.carrier_clean(content)
@@ -206,6 +215,47 @@ def test_a_page_whose_box_does_not_start_at_the_corner_is_placed_by_its_box(owne
     put_label(owner, order, moved)
     for slot in (1, 2):
         assert_placed(print_label(owner, order, template, slot).data, LABEL, labels.FORMATS[template["format"]], slot)       # and it comes out as the label that was not moved
+
+
+# --- the label that comes on an A4 page --------------------------------------------------------------------------
+
+def test_a_label_on_an_a4_page_is_cut_out_of_it_with_all_it_says(owner, app):
+    """The PostNL label printed from Marktplaats is an A4 page with the 10 x 15 cm label in the upper part. What is kept is that label: its frame with a little
+    round it, and every piece of text still on it, where it was."""
+    order = new_order(owner)
+    assert size_of(ON_A4) == pytest.approx(fixtures.A4_PORTRAIT)
+    assert put_label(owner, order, ON_A4).status_code == 200
+    content = bytes(kept(app, order)["content"])
+    x, y, width, height = fixtures.FRAME
+    left, bottom, right, top = shown(content)
+    assert (left, bottom, right, top) == pytest.approx((x - 2, y - 2, x + width + 2, y + height + 2), abs=0.5)       # the frame, and the width of its line
+    assert PdfReader(io.BytesIO(content)).pages[0].cropbox == PdfReader(io.BytesIO(content)).pages[0].mediabox          # what merging clips to
+    assert [t for _, _, t in texts(content)] == [t for _, _, t in texts(ON_A4)] and fixtures.CODE in [t for _, _, t in texts(content)]
+    assert {t: (x, y) for x, y, t in texts(content)} == {t: (x, y) for x, y, t in texts(ON_A4)}                         # nothing moved: only the box is smaller
+
+
+def test_a_label_on_an_a4_page_is_printed_as_large_as_the_label_itself_fits(owner, app):
+    """Placed as a whole page it would come out at under half of what the label can be: the page, not the label, would have to fit the place."""
+    template = templates(owner)[0]
+    sheet = labels.FORMATS[template["format"]]
+    order = new_order(owner)
+    put_label(owner, order, ON_A4)
+    content = bytes(kept(app, order)["content"])
+    x, y, width, height = fixtures.FRAME
+    place_w, place_h = sheet.slots[0][2] * mm, sheet.slots[0][3] * mm
+    as_a_page = min((place_w - 2 * MARGIN) / fixtures.A4_PORTRAIT[0], (place_h - 2 * MARGIN) / fixtures.A4_PORTRAIT[1])
+    left, bottom, right, top = shown(content)
+    as_the_label = min((place_w - 2 * MARGIN) / (right - left), (place_h - 2 * MARGIN) / (top - bottom))
+    assert as_the_label > 2.5 * as_a_page                                                       # 1.3 against 0.47
+    for slot in (1, 2):
+        assert_placed(print_label(owner, order, template, slot).data, content, sheet, slot)
+
+
+def test_a_label_that_is_a_page_of_its_own_is_not_cut(owner, app):
+    """What fills its page is left as it is (the label before this one is an A6 page that is the label): only a page with a lot of white round the drawing is cut."""
+    order = new_order(owner)
+    put_label(owner, order, LABEL)
+    assert shown(bytes(kept(app, order)["content"])) == pytest.approx((0, 0, *fixtures.A6_LANDSCAPE), abs=0.01)
 
 
 @pytest.mark.parametrize("sheet_id", list(labels.FORMATS))
