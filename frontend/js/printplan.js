@@ -31,7 +31,7 @@ export function printPlanView() {
     item.planned_start = value || null;
     draw();
     try {
-      await api('PUT', '/api/print-plan', { order_id: item.order_id, project_id: item.project_id, file_id: item.file_id, plate: item.plate, planned_start: value || null });
+      await api('PUT', '/api/print-plan', { order_id: item.order_id, project_id: item.project_id, file_id: item.file_id, plate: item.plate, copy: item.copy, planned_start: value || null });
     } catch (e) {
       item.planned_start = before;
       draw();
@@ -44,7 +44,7 @@ export function printPlanView() {
     const end = known && item.planned_start ? plus(item.planned_start, item.hours) : null;
     const input = h('input', { type: 'datetime-local', step: 300, value: item.planned_start || '', 'aria-label': t('printplan.start'),
       onchange: (e) => save(item, e.target.value) });
-    const model = item.project_id ? h('span', {}, item.project_name || '—', item.quantity > 1 ? h('span', { class: 'muted' }, ` × ${item.quantity}`) : null) : h('span', { class: 'muted' }, '—');
+    const model = item.project_id ? h('span', {}, item.project_name || '—', item.quantity > 1 ? h('span', { class: 'muted' }, ` · ${t('printplan.copy_n', { n: item.copy, total: item.quantity })}`) : null) : h('span', { class: 'muted' }, '—');
     // What the plate is called in the slicer (else what stands on it), then the file and the plate number; with the slicer's picture of it, small, which a mouse over it shows larger.
     const label = plateTitle(item);
     const plate = item.filename ? h('div', { class: 'cell-sub muted' }, label ? [h('strong', {}, label), ' · '] : null, item.filename,
