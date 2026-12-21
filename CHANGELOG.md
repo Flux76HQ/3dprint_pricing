@@ -9,7 +9,7 @@ describes the whole step ("since the previous stable version"), not only the las
 Releases before this file: see [GitHub Releases](https://github.com/Flux76HQ/3dprint_pricing/releases).
 
 
-## v2.44.0 — Orders, stock, print planning and labels
+## v2.45.0 — Orders, stock, print planning and labels
 
 _Released: set at the promotion · Uitgebracht: bij de promotie in te vullen_
 
@@ -31,7 +31,8 @@ Orders can now be priced the way the shop really works (discounts, packaging tha
 - **Print planning** (#195, #199, #202). A page under Sales lists every build plate still to be printed for orders in progress, with the slicer's print time and a planned start for each. Plates have names and a small picture. A line of several pieces shows one entry per piece ("Piece 1 of 2"), each with its own start.
 - **Notification when a print is finished** (#200). Off by default; switch it on under Settings → Notifications. Only while somebody has it on does the server read the printers (every 20 seconds).
 - **Labels** (#201, #203, #205). Sheets for A4 and Letter (1, 2, 4, 6 or 8 labels), a compact layout, and one PDF with the labels of the orders you pick (at most 200 labels in one PDF), including the PostNL label.
-- **Currency** (#198). Amounts can be shown in USD and ten other currencies (Settings → Business, administrators only). EUR stays the default.
+- **Currency** (#198, #209). Amounts can be shown in USD and ten other currencies (Settings → General, administrators only, also without the Business part). EUR stays the default, and the default rounding is set in the same place.
+- **Letter invoice** (#209). The built-in invoice can be Letter instead of A4 (Settings → Business → Company details).
 - **What's new** (#207). After an update the app shows once what is new and which bugs were fixed; read it again under Settings → Administration → About.
 - **Revenue and margin overview** (#197). Choose a quarter, or a run of 2 to 24 months.
 
@@ -49,7 +50,7 @@ Orders can now be priced the way the shop really works (discounts, packaging tha
 
 #### 🔀 Included PRs
 
-#182, #184, #187, #188, #189, #190, #191, #192, #193, #194, #195, #196, #197, #198, #199, #200, #201, #202, #203, #204, #205, #207 (and #206, the release-notes setup).
+#182, #184, #187, #188, #189, #190, #191, #192, #193, #194, #195, #196, #197, #198, #199, #200, #201, #202, #203, #204, #205, #207, #209 (and #206, the release-notes setup).
 
 #### ⚠️ Upgrade notes
 
@@ -59,7 +60,7 @@ Orders can now be priced the way the shop really works (discounts, packaging tha
 
 #### 📦 Version
 
-`VERSION`: `2.23.0` → `2.44.0` (every merged pull request has its own number; the promotion carries the last one).
+`VERSION`: `2.23.0` → `2.45.0` (every merged pull request has its own number; the promotion carries the last one).
 
 ### Nederlands
 
@@ -79,7 +80,8 @@ Bestellingen kunnen nu geprijsd worden zoals de winkel echt werkt (korting, verp
 - **Printplanning** (#195, #199, #202). Een pagina onder Verkoop toont elke plate die nog geprint moet worden voor bestellingen in behandeling, met de printtijd van de slicer en een geplande start per plate. Plates hebben een naam en een klein plaatje. Een regel van meerdere stuks staat als aparte regels ("Stuk 1 van 2"), elk met een eigen start.
 - **Melding als een print klaar is** (#200). Standaard uit; zet hem aan onder Instellingen → Meldingen. Alleen zolang iemand hem aan heeft, leest de server de printers uit (elke 20 seconden).
 - **Labels** (#201, #203, #205). Vellen voor A4 en Letter (1, 2, 4, 6 of 8 labels), een compacte opmaak en één pdf met de labels van de bestellingen die je kiest (maximaal 200 labels in één pdf), inclusief het PostNL-label.
-- **Valuta** (#198). Bedragen kunnen in USD en tien andere valuta worden getoond (Instellingen → Bedrijf, alleen beheerders). EUR blijft de standaard.
+- **Valuta** (#198, #209). Bedragen kunnen in USD en tien andere valuta worden getoond (Instellingen → Algemeen, alleen beheerders, ook zonder het onderdeel Zakelijk). EUR blijft de standaard, en de standaard afronding stel je op dezelfde plek in.
+- **Factuur op Letter** (#209). De ingebouwde factuur kan op Letter in plaats van A4 (Instellingen → Zakelijk → Bedrijfsgegevens).
 - **Wat is er nieuw** (#207). Na een update laat de app één keer zien wat er nieuw is en welke fouten zijn opgelost; je leest het terug onder Instellingen → Beheer → Over.
 - **Overzicht omzet en marge** (#197). Kies een kwartaal of een reeks van 2 tot 24 maanden.
 
@@ -97,7 +99,7 @@ Bestellingen kunnen nu geprijsd worden zoals de winkel echt werkt (korting, verp
 
 #### 🔀 Meegeleverde PR's
 
-#182, #184, #187, #188, #189, #190, #191, #192, #193, #194, #195, #196, #197, #198, #199, #200, #201, #202, #203, #204, #205, #207 (en #206, de opzet van de releasenotes).
+#182, #184, #187, #188, #189, #190, #191, #192, #193, #194, #195, #196, #197, #198, #199, #200, #201, #202, #203, #204, #205, #207, #209 (en #206, de opzet van de releasenotes).
 
 #### ⚠️ Bij het updaten
 
@@ -107,4 +109,4 @@ Bestellingen kunnen nu geprijsd worden zoals de winkel echt werkt (korting, verp
 
 #### 📦 Versie
 
-`VERSION`: `2.23.0` → `2.44.0` (elke gemergde pull request heeft een eigen nummer; de promotie neemt het laatste mee).
+`VERSION`: `2.23.0` → `2.45.0` (elke gemergde pull request heeft een eigen nummer; de promotie neemt het laatste mee).
