@@ -1,4 +1,6 @@
 {
+  "version": "2.46.0",
+  "date": "2026-12-21",
   "entries": [
     {
       "type": "new",
@@ -64,6 +66,11 @@
       "type": "fix",
       "nl": "Het labelvenster voor meerdere bestellingen begint nu altijd bij plek 1.",
       "en": "The label dialog for several orders now always starts at place 1."
+    },
+    {
+      "type": "new",
+      "nl": "Labels van Spoolman printen: kies rollen op Filament → Rollen, kies een labelontwerp uit Spoolman en print ze op je labelprinter of download de PDF. Het adres van de printserver stel je in onder Instellingen → Koppelingen, met een test.",
+      "en": "Print Spoolman labels: pick rolls on Filament → Rolls, choose a label design from Spoolman, and print them on your label printer or download the PDF. The address of the print server is set under Settings → Integrations, with a test."
     }
   ]
 }
