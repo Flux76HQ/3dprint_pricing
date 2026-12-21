@@ -1,0 +1,69 @@
+{
+  "entries": [
+    {
+      "type": "new",
+      "nl": "Een nieuwe orderstatus: Wacht op betaling. Het filament blijft gereserveerd.",
+      "en": "A new order status: Awaiting payment. The filament stays reserved."
+    },
+    {
+      "type": "new",
+      "nl": "Korting op een orderregel: de marge mag negatief zijn (tot -100%). Omzet en marge toont wat er echt overblijft.",
+      "en": "Discount on an order line: the margin may be negative (down to -100%). Revenue and margin shows what is really left."
+    },
+    {
+      "type": "new",
+      "nl": "Verpakking hoort bij het product: een model kan zijn gebruikelijke verpakking hebben, tegen kostprijs, zonder marge en zonder aparte factuurregel.",
+      "en": "Packaging belongs to the product: a model can have its usual packaging, at cost, with no margin and no separate invoice line."
+    },
+    {
+      "type": "new",
+      "nl": "Voorraad voor verpakking, onderdelen en accessoires: bestellingen nemen hun artikelen van de voorraad af, met een voorraadoverzicht.",
+      "en": "Stock for packaging, parts and accessories: orders take their items off the stock, with a stock overview."
+    },
+    {
+      "type": "new",
+      "nl": "Filamentvoorraad in één oogopslag: elke rol toont of hij dicht, open of in een printer zit. Zoek filament op kleurcode.",
+      "en": "Filament stock at a glance: every spool shows whether it is sealed, open or in a printer. Find filament by colour code."
+    },
+    {
+      "type": "new",
+      "nl": "Printplanning onder Verkoop: elke printplaat die nog geprint moet worden, met printtijd en geplande start, ook per stuk van een regel.",
+      "en": "Print planning under Sales: every build plate still to be printed, with print time and planned start, also per piece of a line."
+    },
+    {
+      "type": "new",
+      "nl": "Melding als een print klaar is, zodat de volgende gestart kan worden. Standaard uit; zet aan onder Instellingen → Meldingen.",
+      "en": "A notification when a print is finished, so the next one can be started. Off by default; switch it on under Settings → Notifications."
+    },
+    {
+      "type": "new",
+      "nl": "Labels op A4 en Letter (1, 2, 4, 6 of 8 per vel), een compacte opmaak, en één pdf met de labels van gekozen bestellingen, inclusief het PostNL-label.",
+      "en": "Labels on A4 and Letter sheets (1, 2, 4, 6 or 8), a compact layout, and one PDF with the labels of the orders you pick, including the PostNL label."
+    },
+    {
+      "type": "new",
+      "nl": "Kies de valuta van de bedragen: USD en tien andere valuta. EUR blijft de standaard.",
+      "en": "Choose the currency amounts are shown in: USD and ten other currencies. EUR stays the default."
+    },
+    {
+      "type": "new",
+      "nl": "Omzet en marge: kies een kwartaal, of een reeks van 2 tot 24 maanden.",
+      "en": "Revenue and margin: choose a quarter, or a run of 2 to 24 months."
+    },
+    {
+      "type": "fix",
+      "nl": "Verkoop zonder btw toonde nog 21% op verpakking, accessoires en eigen regels. Die regels nemen nu de btw van het model.",
+      "en": "Selling without VAT still showed 21% on packaging, accessory and own lines. Those lines now take the model's VAT."
+    },
+    {
+      "type": "fix",
+      "nl": "De kleur van een geslicet bestand komt alleen nog overeen met een rol als hij er nauwelijks van afwijkt.",
+      "en": "A sliced file's colour now matches a roll only when it barely differs."
+    },
+    {
+      "type": "fix",
+      "nl": "Het labelvenster voor meerdere bestellingen begint nu altijd bij plek 1.",
+      "en": "The label dialog for several orders now always starts at place 1."
+    }
+  ]
+}
