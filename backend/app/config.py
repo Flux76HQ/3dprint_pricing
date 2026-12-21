@@ -68,6 +68,9 @@ class Config:
     ai_images_enabled: bool = False
     filament_library_url: str = DEFAULT_LIBRARY_URL
     spoolman_url: str = ""
+    label_printer_url: str = ""
+    label_page_mm: tuple = ()
+    label_rotation: int = 90
     haspelsync_url: str = ""
     haspelsync_api_key: str = ""
     update_check: bool = True
@@ -124,6 +127,30 @@ def check_spoolman_url(value: str) -> str:
 def _spoolman_url() -> str:
     """`SPOOLMAN_URL` from .env; empty (the default) means that the address, if any, is the one typed in the app."""
     return check_spoolman_url(os.environ.get("SPOOLMAN_URL", ""))
+
+
+def _label_printer_url() -> str:
+    """`LABEL_PRINTER_URL`: the queue labels of spools are sent to, as `http://host:631/printers/<name>`; empty (the default) means there is none."""
+    return _http_address(os.environ.get("LABEL_PRINTER_URL", ""), "LABEL_PRINTER_URL", "http://192.168.1.50:631/printers/DYMO")
+
+
+def _label_page_mm() -> tuple:
+    """`LABEL_PAGE_MM` as `25x54`: the size of the label in the printer, width x height in millimetres; empty (the default) means the page is as large as the design."""
+    value = os.environ.get("LABEL_PAGE_MM", "").strip().lower()
+    if not value:
+        return ()
+    found = re.fullmatch(r"(\d{1,3}(?:\.\d)?)x(\d{1,3}(?:\.\d)?)", value)
+    if not found or not all(5 <= float(side) <= 300 for side in found.groups()):
+        raise ConfigError("LABEL_PAGE_MM must be the width and height in millimetres such as 25x54 (5 to 300 each), or empty.")
+    return (float(found.group(1)), float(found.group(2)))
+
+
+def _label_rotation() -> int:
+    """`LABEL_ROTATION`: 90 (the default) or 270, which way up a label comes out when it is turned onto a page of the other orientation."""
+    value = os.environ.get("LABEL_ROTATION", "").strip() or "90"
+    if value not in ("90", "270"):
+        raise ConfigError("LABEL_ROTATION must be 90 or 270.")
+    return int(value)
 
 
 def check_haspelsync_url(value: str) -> str:
@@ -193,6 +220,9 @@ def load_config() -> Config:
         ai_images_enabled=_flag("AI_IMAGES_ENABLED"),
         filament_library_url=_library_url(),
         spoolman_url=_spoolman_url(),
+        label_printer_url=_label_printer_url(),
+        label_page_mm=_label_page_mm(),
+        label_rotation=_label_rotation(),
         haspelsync_url=haspelsync_url,
         haspelsync_api_key=haspelsync_key,
         update_check=_switch("PRINTPRICING_UPDATE_CHECK"),

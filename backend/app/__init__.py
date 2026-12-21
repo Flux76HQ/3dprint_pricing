@@ -5,7 +5,7 @@ from pathlib import Path
 from flask import Flask, g, jsonify, request, send_from_directory
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import about, access, ai_images, api, api_keys, auth, auto_backup, backup, bambu_catalog, bambu_cloud, bambu_live, customers, filament_groups, filament_library, files, haspelsync, invoice_logo, invites, invoice_template, labels, listings, orders, packaging_images, password_api, printdone, printplan, public_api, push, push_api, relying_party, reports, sources, spoolman, spoolmandb, system, updates, users, webhooks, whatsnew
+from . import about, access, ai_images, api, api_keys, auth, auto_backup, backup, bambu_catalog, bambu_cloud, bambu_live, customers, filament_groups, filament_library, files, haspelsync, invoice_logo, invites, invoice_template, labels, listings, orders, packaging_images, password_api, printdone, printplan, public_api, push, push_api, relying_party, reports, sources, spool_labels, spoolman, spoolmandb, system, updates, users, webhooks, whatsnew
 from .config import Config, build_channel, load_config
 from .db import make_pool
 from .http import KEEP_FOREVER, ApiError, compressed, error_response
@@ -87,6 +87,7 @@ def create_app(config: Config | None = None, pool=None) -> Flask:
     app.register_blueprint(push_api.bp)
     app.register_blueprint(password_api.bp)
     app.register_blueprint(ai_images.bp)
+    app.register_blueprint(spool_labels.bp)
     app.register_blueprint(spoolman.bp)
     app.register_blueprint(spoolmandb.bp)
     app.register_blueprint(haspelsync.bp)
