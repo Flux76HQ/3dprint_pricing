@@ -14,8 +14,9 @@ log = logging.getLogger(__name__)
 TIMEOUT = (5, 30)                       # connect, read: a printer that takes a long PDF in is slow, one that is off is not waited for
 VERSION = b"\x01\x01"                   # IPP 1.1
 PRINT_JOB = 0x0002
+GET_PRINTER_ATTRIBUTES = 0x000B
 OK_LIMIT = 0x0100                       # status codes below this are success (0x0000 ok, 0x0001 ok-ignored, 0x0002 ok-conflicting)
-CHARSET, LANGUAGE, URI, NAME, MIME, INTEGER = 0x47, 0x48, 0x45, 0x42, 0x49, 0x21
+CHARSET, LANGUAGE, URI, NAME, MIME, KEYWORD, INTEGER = 0x47, 0x48, 0x45, 0x42, 0x49, 0x44, 0x21
 USER_NAME = "3D Print Pricing"
 
 
@@ -42,6 +43,13 @@ def request_body(printer_uri: str, document: bytes, job_name: str, copies: int =
     return VERSION + struct.pack(">Hi", PRINT_JOB, 1) + b"\x01" + b"".join(attributes) + b"\x03" + document
 
 
+def attributes_body(printer_uri: str) -> bytes:
+    """The Get-Printer-Attributes request, asking only whether the queue is there (`printer-state`)."""
+    attributes = [_attribute(CHARSET, "attributes-charset", "utf-8"), _attribute(LANGUAGE, "attributes-natural-language", "en"),
+                  _attribute(URI, "printer-uri", printer_uri), _attribute(KEYWORD, "requested-attributes", "printer-state")]
+    return VERSION + struct.pack(">Hi", GET_PRINTER_ATTRIBUTES, 1) + b"\x01" + b"".join(attributes) + b"\x03"
+
+
 def printer_uri(url: str) -> str:
     """The `ipp://` form of the address of a queue given as `http(s)://host:port/printers/<name>`."""
     parts = urlparse(url)
@@ -55,11 +63,10 @@ def status(reply: bytes) -> int:
     return struct.unpack(">H", reply[2:4])[0]
 
 
-def print_pdf(url: str, document: bytes, job_name: str, copies: int = 1) -> None:
-    """Sends the PDF as one job to the queue at `url` (`http://host:port/printers/<name>`); raises PrinterError when it is not accepted."""
+def _send(url: str, body: bytes) -> None:
+    """Posts one IPP request to the queue at `url` and checks the answer; raises PrinterError when the queue does not answer or does not accept it."""
     try:
-        reply = requests.post(url, data=request_body(printer_uri(url), document, job_name, copies), headers={"Content-Type": "application/ipp"},
-                              timeout=TIMEOUT, allow_redirects=False)
+        reply = requests.post(url, data=body, headers={"Content-Type": "application/ipp"}, timeout=TIMEOUT, allow_redirects=False)
     except requests.RequestException as exc:
         log.warning("Label printer did not answer: %s", type(exc).__name__)
         raise PrinterError("unreachable") from None
@@ -68,5 +75,15 @@ def print_pdf(url: str, document: bytes, job_name: str, copies: int = 1) -> None
         raise PrinterError("http")
     code = status(reply.content)
     if code >= OK_LIMIT:
-        log.warning("Label printer refused the job: IPP status 0x%04x", code)
+        log.warning("Label printer refused the request: IPP status 0x%04x", code)
         raise PrinterError("refused")
+
+
+def print_pdf(url: str, document: bytes, job_name: str, copies: int = 1) -> None:
+    """Sends the PDF as one job to the queue at `url` (`http://host:port/printers/<name>`); raises PrinterError when it is not accepted."""
+    _send(url, request_body(printer_uri(url), document, job_name, copies))
+
+
+def check(url: str) -> None:
+    """Asks the queue at `url` whether it is there, without printing; raises PrinterError when it does not answer as a queue should."""
+    _send(url, attributes_body(printer_uri(url)))

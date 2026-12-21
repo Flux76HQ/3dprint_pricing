@@ -330,3 +330,64 @@ def test_the_designs_are_in_the_preferences_and_checked_when_restored(owner, ser
     assert owner.put("/api/preferences", json={"spool_label_designs": "x"}, headers=H).status_code == 400
     res = owner.put("/api/preferences", json={"spool_label_designs": [SPOOL_DESIGN, {"id": "bad"}]}, headers=H)
     assert res.status_code == 200 and [d["id"] for d in res.get_json()["spool_label_designs"]] == ["d-spool"]
+
+
+# --- the address of the printer, typed in the app ---------------------------------------------------------------------
+
+@pytest.fixture
+def typed(app, monkeypatch):
+    """No printer in .env: the address, if any, is the one typed in the app."""
+    app.config["APP_CONFIG"] = dataclasses.replace(app.config["APP_CONFIG"], label_printer_url="")
+
+
+def test_the_get_printer_attributes_request_asks_only_whether_the_queue_is_there():
+    body = ipp.attributes_body("ipp://printer.test:8631/printers/DYMO")
+    assert body[:2] == b"\x01\x01" and struct.unpack(">H", body[2:4])[0] == 0x000B and body.endswith(b"\x03") and b"printer-state" in body and b"%PDF" not in body
+
+
+def test_an_administrator_types_the_address_and_printing_follows_it(owner, typed, monkeypatch):
+    assert owner.get("/api/spool-labels/printer").get_json()["configured"] is False
+    assert owner.get("/api/spool-labels/options").get_json()["can_print"] is False
+    res = owner.put("/api/spool-labels/printer", json={"url": PRINTER + "/"}, headers=H)
+    assert res.status_code == 200 and res.get_json() == {"configured": True, "host": "printer.test:8631", "url": PRINTER, "from_env": False, "can_edit": True}
+    assert owner.get("/api/spool-labels/options").get_json()["can_print"] is True
+    assert owner.put("/api/spool-labels/printer", json={"url": ""}, headers=H).get_json()["configured"] is False
+
+
+@pytest.mark.parametrize("value", ["printer:631", "ipp://printer/p", "http://user:pw@printer/p", "http://printer/p?x=1", 5])
+def test_an_address_that_makes_no_sense_is_refused(owner, typed, value):
+    assert owner.put("/api/spool-labels/printer", json={"url": value}, headers=H).status_code == 400
+
+
+def test_the_address_in_env_wins_and_cannot_be_changed(owner, server):
+    status = owner.get("/api/spool-labels/printer").get_json()
+    assert status["from_env"] is True and status["url"] == PRINTER
+    assert owner.put("/api/spool-labels/printer", json={"url": "http://other.test/printers/X"}, headers=H).status_code == 409
+
+
+def test_only_an_administrator_changes_or_sees_the_address(app, owner, typed):
+    owner.put("/api/spool-labels/printer", json={"url": PRINTER}, headers=H)
+    member = join_with_passkey(app, owner)
+    status = member.get("/api/spool-labels/printer").get_json()
+    assert status["url"] is None and status["can_edit"] is False and status["configured"] is True
+    assert member.put("/api/spool-labels/printer", json={"url": "http://evil.test/printers/X"}, headers=H).status_code == 403
+    assert member.post("/api/spool-labels/printer/test", json={}, headers=H).status_code == 403
+
+
+def test_the_connection_and_the_test_ask_the_queue_without_printing(owner, typed, monkeypatch):
+    assert owner.get("/api/spool-labels/printer/connection").get_json()["state"] == "off"
+    assert owner.post("/api/spool-labels/printer/test", json={}, headers=H).status_code == 400
+    owner.put("/api/spool-labels/printer", json={"url": PRINTER}, headers=H)
+    asked = []
+    monkeypatch.setattr(ipp.requests, "post", lambda url, data, **k: asked.append(data) or Answer())
+    assert owner.get("/api/spool-labels/printer/connection").get_json() == {"state": "active", "why": None}
+    assert owner.post("/api/spool-labels/printer/test", json={}, headers=H).get_json() == {"ok": True}
+    assert len(asked) == 2 and all(struct.unpack(">H", d[2:4])[0] == 0x000B for d in asked)
+    monkeypatch.setattr(ipp.requests, "post", lambda *a, **k: (_ for _ in ()).throw(requests.ConnectionError("off")))
+    assert owner.get("/api/spool-labels/printer/connection").get_json() == {"state": "offline", "why": "unreachable"}
+    assert owner.post("/api/spool-labels/printer/test", json={}, headers=H).status_code == 502
+
+
+def test_the_address_is_not_in_a_backup(owner, typed):
+    owner.put("/api/spool-labels/printer", json={"url": PRINTER}, headers=H)
+    assert "printer.test" not in owner.get("/api/backup").get_data(as_text=True)

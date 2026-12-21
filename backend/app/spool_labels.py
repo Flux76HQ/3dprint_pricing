@@ -13,10 +13,12 @@
 """
 import json
 import logging
+from urllib.parse import urlparse
 
 from flask import Blueprint, Response, g, jsonify
 
 from . import ipp, label_designs, preferences, spoolman
+from .config import ConfigError, check_label_printer_url
 from .http import ApiError, config, json_body, login_required, pool
 
 log = logging.getLogger(__name__)
@@ -33,6 +35,18 @@ def _guard():
     """Every route here needs a session; importing the designs is for administrators (`access.ADMIN_ONLY`)."""
 
 
+def printer_address() -> str:
+    """Where the label printer is: `LABEL_PRINTER_URL` when .env sets it, else the address an administrator typed in the app, else "" (no printer). Read once per request."""
+    if getattr(g, "label_printer_address", None) is None:
+        found = config().label_printer_url
+        if not found:
+            with pool().read() as conn:
+                row = conn.execute("SELECT url FROM label_printer_settings").fetchone()
+            found = row["url"] if row else ""
+        g.label_printer_address = found
+    return g.label_printer_address
+
+
 def _stored() -> list:
     with pool().read() as conn:
         return preferences.shared(conn).get(KEY) or []
@@ -43,7 +57,7 @@ def options():
     """What the print screen needs: the designs (id, name, kind, size), whether there is a printer and a Spoolman, the size of the label in the printer, the limits."""
     cfg = config()
     return jsonify({"designs": [{"id": d["id"], "name": d["name"], "kind": d["kind"], "w": d["label"]["w"], "h": d["label"]["h"]} for d in _stored()],
-                    "can_print": bool(cfg.label_printer_url), "can_import": getattr(g, "role", None) == "admin", "spoolman": bool(spoolman.address()), "page_mm": list(cfg.label_page_mm),
+                    "can_print": bool(printer_address()), "can_import": getattr(g, "role", None) == "admin", "spoolman": bool(spoolman.address()), "page_mm": list(cfg.label_page_mm),
                     "max_batch": MAX_BATCH, "max_copies": MAX_COPIES})
 
 
@@ -143,7 +157,7 @@ def make():
 @bp.post("/print")
 def print_labels():
     """The same labels, sent as one job to the label printer. 400 when there is no printer set up, 502 when it does not take the job."""
-    url = config().label_printer_url
+    url = printer_address()
     if not url:
         raise ApiError(400, "spool_label.err_no_printer")
     design, labels, pdf = _pdf(json_body())
@@ -152,3 +166,59 @@ def print_labels():
     except ipp.PrinterError as exc:
         raise ApiError(502, "spool_label.err_printer", why=exc.reason) from None
     return jsonify({"count": len(labels)})
+
+
+def _printer_status() -> dict:
+    admin = getattr(g, "role", None) == "admin"
+    url = printer_address()
+    return {"configured": bool(url), "host": urlparse(url).netloc if url else None, "url": url if admin else None, "from_env": bool(config().label_printer_url), "can_edit": admin}
+
+
+@bp.get("/printer")
+def printer_status():
+    """Whether a label printer is set up, and where it comes from; the address itself only for administrators."""
+    return jsonify(_printer_status())
+
+
+@bp.put("/printer")
+def save_printer():
+    """The administrator types the address of the label printer. It is checked like `LABEL_PRINTER_URL`; empty removes it. Refused while .env sets it."""
+    if config().label_printer_url:
+        raise ApiError(409, "spool_label.err_printer_locked")
+    value = json_body().get("url")
+    if not isinstance(value, str):
+        raise ApiError(400, "spool_label.err_bad_printer_url")
+    try:
+        url = check_label_printer_url(value)
+    except ConfigError:
+        raise ApiError(400, "spool_label.err_bad_printer_url") from None
+    with pool().connection() as conn:
+        conn.execute("INSERT INTO label_printer_settings (singleton, url) VALUES (true, %s) ON CONFLICT (singleton) DO UPDATE SET url = EXCLUDED.url", (url,))
+    g.label_printer_address = url
+    return jsonify(_printer_status())
+
+
+@bp.get("/printer/connection")
+def printer_connection():
+    """The state for the badge on the card of Settings -> Integrations: `off` (no address), `active` (the queue answers) or `offline`, with why."""
+    url = printer_address()
+    if not url:
+        return jsonify({"state": "off", "why": None})
+    try:
+        ipp.check(url)
+    except ipp.PrinterError as exc:
+        return jsonify({"state": "offline", "why": exc.reason})
+    return jsonify({"state": "active", "why": None})
+
+
+@bp.post("/printer/test")
+def test_printer():
+    """Ask the saved address whether it is a print queue that answers. Nothing is printed."""
+    url = printer_address()
+    if not url:
+        raise ApiError(400, "spool_label.err_no_printer")
+    try:
+        ipp.check(url)
+    except ipp.PrinterError as exc:
+        raise ApiError(502, "spool_label.err_printer", why=exc.reason) from None
+    return jsonify({"ok": True})

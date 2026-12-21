@@ -4,13 +4,14 @@ import { api } from './api.js';
 import { t } from './i18n.js';
 import { bambuCloudCard } from './bambu-cloud.js';
 import { haspelsyncCard } from './haspelsync.js';
+import { labelPrinterCard } from './spool-labels.js';
 import { spoolmanCard } from './spoolman.js';
 import { field, fill, h, toast } from './ui.js';
 
 // A source the server knows -> its name, what choosing it means, and the cards of its connections. Another printer set-up is a line here, an entry in
 // `SOURCES` on the server and its two texts; a source without a line here is offered by its id and has no cards.
 const SOURCES = {
-  spoolman: { name: () => t('sources.spoolman'), hint: () => t('sources.spoolman_hint'), cards: () => [spoolmanCard(undefined, { configure: true }), haspelsyncCard()] },
+  spoolman: { name: () => t('sources.spoolman'), hint: () => t('sources.spoolman_hint'), cards: () => [spoolmanCard(undefined, { configure: true }), labelPrinterCard(), haspelsyncCard()] },
   bambu: { name: () => t('sources.bambu'), hint: () => t('sources.bambu_hint'), cards: () => [bambuCloudCard()] },
 };
 const known = (id) => SOURCES[id] || { name: () => id, hint: () => '', cards: () => [] };

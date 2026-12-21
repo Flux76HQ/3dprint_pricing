@@ -129,9 +129,15 @@ def _spoolman_url() -> str:
     return check_spoolman_url(os.environ.get("SPOOLMAN_URL", ""))
 
 
+def check_label_printer_url(value: str) -> str:
+    """The queue labels of spools are sent to, as `http://host:631/printers/<name>`, tidied: empty means there is none. Used for `LABEL_PRINTER_URL` and for the
+    address an administrator types in the app, so both are held to the same rule."""
+    return _http_address(value, "LABEL_PRINTER_URL", "http://192.168.1.50:631/printers/DYMO")
+
+
 def _label_printer_url() -> str:
-    """`LABEL_PRINTER_URL`: the queue labels of spools are sent to, as `http://host:631/printers/<name>`; empty (the default) means there is none."""
-    return _http_address(os.environ.get("LABEL_PRINTER_URL", ""), "LABEL_PRINTER_URL", "http://192.168.1.50:631/printers/DYMO")
+    """`LABEL_PRINTER_URL` from .env; empty (the default) means that the address, if any, is the one typed in the app."""
+    return check_label_printer_url(os.environ.get("LABEL_PRINTER_URL", ""))
 
 
 def _label_page_mm() -> tuple:

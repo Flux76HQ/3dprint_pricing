@@ -1,6 +1,6 @@
 import { api, downloadFile } from './api.js';
 import { t } from './i18n.js';
-import { enhanceDialog, field, fill, h, icon, saveBlob, spoolName, toast } from './ui.js';
+import { connectionBadge, enhanceDialog, field, fill, foldHead, h, icon, saveBlob, spoolName, toast } from './ui.js';
 
 // Labels of the rolls you picked on Filament -> Rolls, drawn from the designs made in Spoolman and printed on the label printer (`/api/spool-labels`).
 // The designs are imported from Spoolman once (an administrator) and kept here; which design was used last is remembered in this browser. Only a roll that is
@@ -120,4 +120,47 @@ export function spoolLabelDialog(rolls) {
     draw();
     api('GET', '/api/spool-labels/options').then((found) => { state.options = found; draw(); }).catch((e) => { state.options = { designs: [], spoolman: true, can_import: false, can_print: false, max_batch: 0, max_copies: 1 }; draw(); showFailure(e.message); });
   });
+}
+
+/** The card of Settings -> Integrations for the label printer: the address of its print queue (an administrator types it, unless .env sets it), a test, and in the heading
+ * whether the queue answers. Hidden for anybody but an administrator. */
+export function labelPrinterCard() {
+  const card = h('div', { class: 'glass card stack', hidden: true });
+  const badge = connectionBadge();
+
+  async function draw() {
+    let status;
+    try { status = await api('GET', '/api/spool-labels/printer'); } catch { return; }       // a convenience: the page works without it
+    if (!status.can_edit) { card.hidden = true; return; }
+    const problem = h('p', { class: 'notice error', role: 'alert', hidden: true });
+    if (!status.configured) badge.set('off');
+    else {
+      badge.set('checking');
+      api('GET', '/api/spool-labels/printer/connection').then((c) => {
+        badge.set(c.state, { detail: c.state === 'active' ? status.host : null, message: c.why });
+        problem.textContent = c.state === 'offline' ? t('spool_label.printer_offline', { why: c.why }) : '';
+        problem.hidden = c.state !== 'offline';
+      }).catch(() => badge.set('offline'));
+    }
+    const input = h('input', { type: 'text', inputmode: 'url', autocomplete: 'off', spellcheck: 'false', placeholder: 'http://192.168.1.50:631/printers/DYMO',
+      value: status.url || '', disabled: status.from_env });
+    const save = async () => {
+      try {
+        await api('PUT', '/api/spool-labels/printer', { url: input.value });
+        toast(t('spool_label.printer_saved'));
+      } catch (err) { toast(err.message, 'error'); }
+      draw();
+    };
+    const test = async () => {
+      try { await api('POST', '/api/spool-labels/printer/test'); toast(t('spool_label.printer_test_ok')); } catch (err) { toast(err.message, 'error'); }
+    };
+    fill(card, foldHead('label-printer', t('spool_label.printer_title'), { open: false, extra: badge.el }), h('p', { class: 'muted' }, t('spool_label.printer_intro')), problem,
+      field(t('spool_label.printer_address'), input, status.from_env ? t('spool_label.printer_address_env') : t('spool_label.printer_address_hint')),
+      h('div', { class: 'row' },
+        status.from_env ? null : h('button', { class: 'btn primary', type: 'button', onclick: save }, t('common.save')),
+        status.configured ? h('button', { class: 'btn', type: 'button', onclick: test }, t('spool_label.printer_test')) : null));
+    card.hidden = false;
+  }
+  draw();
+  return card;
 }
