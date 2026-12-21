@@ -1,0 +1,11 @@
+{
+  "version": "2.42.0",
+  "date": "2026-12-20",
+  "entries": [
+    {
+      "type": "fix",
+      "nl": "Het PostNL-label dat je via Marktplaats als A4-pagina krijgt, wordt nu bijgesneden op het label zelf en daardoor op volle grootte op het vel geprint, in plaats van op minder dan de helft.",
+      "en": "The PostNL label that Marktplaats sends as an A4 page is now cut down to the label itself, so it prints at full size on the sheet instead of under half of it."
+    }
+  ]
+}

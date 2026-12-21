@@ -114,7 +114,8 @@ def groups(rows) -> list[dict]:
         if name and name not in group["groups"]:
             group["groups"].append(name)
         if row["remaining_g"] > 0:
-            roll = {"id": str(row["id"]), "remaining_g": str(row["remaining_g"]), "roll_weight_g": str(row["roll_weight_g"]), "group": name}
+            roll = {"id": str(row["id"]), "remaining_g": str(row["remaining_g"]), "roll_weight_g": str(row["roll_weight_g"]), "group": name,
+                    "spoolman_id": row["spoolman_id"] if "spoolman_id" in row.keys() else None}      # which spool of Spoolman it is: a slot of a printer names that one
             group["rolls"].append(roll)
             group["remaining_g"] += row["remaining_g"]
             here["rolls"].append(roll)
@@ -135,7 +136,7 @@ def groups(rows) -> list[dict]:
 
 def fetch(conn, barcode: str | None = None):
     """The rolls that count as stock (not archived), optionally only those with this barcode."""
-    sql = ("SELECT s.id, s.brand, s.product_type, s.material, s.colour, s.colour_hex, s.barcode, s.diameter_mm, s.roll_weight_g, s.remaining_g, s.notify_low, s.bambu_id, s.bambulab_id, "
+    sql = ("SELECT s.id, s.brand, s.product_type, s.material, s.colour, s.colour_hex, s.barcode, s.diameter_mm, s.roll_weight_g, s.remaining_g, s.notify_low, s.spoolman_id, s.bambu_id, s.bambulab_id, "
            "COALESCE(g.name, '') AS group_name FROM filament_spools s LEFT JOIN filament_groups g ON g.id = s.group_id WHERE NOT s.archived")
     params: tuple = ()
     if barcode is not None:

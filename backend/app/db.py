@@ -420,7 +420,8 @@ def _statements(script: str):
 # Three pull requests each added "0006" and were merged side by side; two of them got the next free numbers. An installation that
 # ran them under the old names must not run them again (they add columns), so its record of them is renamed first. The content,
 # and so the checksum, is unchanged. Add to this list only for a file whose content stays exactly the same.
-RENAMED = {"0006_integrations.sql": "0007_integrations.sql", "0006_project_models.sql": "0008_project_models.sql"}
+RENAMED = {"0006_integrations.sql": "0007_integrations.sql", "0006_project_models.sql": "0008_project_models.sql",
+           "0033_print_plan_copy.sql": "0034_print_plan_copy.sql"}
 
 
 FK_OFF = "-- foreign_keys: off"

@@ -2,7 +2,13 @@ import { aiLogCard, aiSettingsCard, aiUsageCard } from './ai-images.js';
 import { api, confirmWithPasskey, createPasskey, downloadFile, sendFile, upload } from './api.js';
 import { filamentLibraryCards } from './filament-library.js';
 import { iosSteps, installState, onInstallChange, promptInstall } from './install.js';
-import { formatDate, formatDateTime, formatTime, t } from './i18n.js';
+import { formatDate, formatDateTime, formatTime, getLocale, t } from './i18n.js';
+
+// The currencies the server accepts (`preferences.CURRENCIES`, kept equal by a test), each shown as "US dollar (USD)" in the language of the screen.
+const CURRENCIES = ['EUR', 'USD', 'GBP', 'CAD', 'AUD', 'CHF', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK'];
+const currencyName = (code) => {
+  try { return `${new Intl.DisplayNames(getLocale(), { type: 'currency' }).of(code)} (${code})`; } catch { return code; }
+};
 import { langSwitch } from './langswitch.js';
 import { integrationsCards } from './integrations.js';
 import { confirmIdentity, passwordCard } from './password.js';
@@ -12,6 +18,7 @@ import { BUILD } from './build.js';
 import { sourceCards } from './sources.js';
 import { usersCards } from './users.js';
 import { checkRelease, initRelease, releaseStatus } from './release.js';
+import { openWhatsNew } from './whatsnew.js';
 import { checkForUpdate, loadedVersion } from './updates.js';
 
 // [value, label key]: labels are looked up when drawn, so they follow the language.
@@ -75,6 +82,7 @@ function updateCard() {
     if (BUILD.channel === 'beta') parts.push(h('p', { class: 'hint' }, t('release.beta')));
     const buttons = [];
     if (s?.enabled !== false) buttons.push(h('button', { class: 'btn primary', type: 'button', disabled: busy, onclick: check }, t('release.check')));
+    buttons.push(h('button', { class: 'btn', type: 'button', onclick: openWhatsNew }, t('whatsnew.button')));
     if (s?.url) buttons.push(h('a', { class: 'btn', href: s.url, target: '_blank', rel: 'noopener noreferrer' }, t('release.notes')));
     if (buttons.length) parts.push(h('div', { class: 'row' }, buttons));
     parts.push(h('p', { class: 'hint' }, t('release.privacy')));
@@ -174,6 +182,8 @@ function notificationsCards(ctx) {
       const stock = await api('GET', '/api/spools/stock').catch(() => null);      // the materials there are, for their own thresholds
       const admin = ctx.user.role === 'admin';                            // a new version and the thresholds are the administrator's concern
       rows.push(
+        switchRow(t('notify.print_done'), t('notify.print_done_hint'), ctx.prefs.notify_print_done === true,
+          (on) => setPrefs({ notify_print_done: on })),
         admin ? switchRow(t('notify.release'), t('notify.release_hint'), ctx.prefs.notify_release !== false,
           (on) => setPrefs({ notify_release: on })) : null,
         ...(admin ? lowStockRows(ctx, stock, draw) : []),
@@ -532,7 +542,7 @@ const COMPANY_TEXT = [['name', 'company.name'], ['address', 'company.address'], 
   ['vat_id', 'company.vat_id'], ['iban', 'company.iban'], ['bic', 'company.bic']];
 
 function companyCard(ctx) {
-  const current = () => ({ payment_days: 14, invoice_language: 'nl', ...(ctx.prefs.business || {}) });
+  const current = () => ({ payment_days: 14, invoice_language: 'nl', invoice_paper: 'a4', ...(ctx.prefs.business || {}) });
   const save = async (key, el, value) => {
     if (!(await ctx.setPrefs({ business: { ...current(), [key]: value } }))) el.value = current()[key] ?? '';      // refused: show what is saved
   };
@@ -544,6 +554,8 @@ function companyCard(ctx) {
     onchange: () => save('payment_days', days, /^\d+$/.test(days.value.trim()) ? Number(days.value.trim()) : days.value.trim()) });
   const language = h('select', { onchange: () => save('invoice_language', language, language.value) },
     [['nl', 'Nederlands'], ['en', 'English']].map(([v, l]) => h('option', { value: v, selected: current().invoice_language === v }, l)));
+  const paper = h('select', { onchange: () => save('invoice_paper', paper, paper.value) },
+    [['a4', 'A4'], ['letter', 'Letter']].map(([v, l]) => h('option', { value: v, selected: current().invoice_paper === v }, l)));
   const numberFormat = h('input', { type: 'text', maxlength: 40, value: current().invoice_number_format || '{JJJJ}-{NNNN}', autocomplete: 'off', spellcheck: false,
     onchange: () => save('invoice_number_format', numberFormat, numberFormat.value.trim()) });
   const note = h('textarea', { rows: 3, maxlength: 500, onchange: () => save('note', note, note.value.trim()) }, current().note || '');
@@ -557,13 +569,14 @@ function companyCard(ctx) {
     h('div', { class: 'two even' }, text(by.kvk), text(by.vat_id)),
     h('div', { class: 'two' }, text(by.iban), text(by.bic)),
     h('div', { class: 'two even' }, field(t('company.payment_days'), days), field(t('company.language'), language)),
+    field(t('company.paper'), paper, t('company.paper_hint')),
     field(t('company.number_format'), numberFormat, t('company.number_format_hint')),
     field(t('company.note'), note, t('company.note_hint')));
 }
 
 // The QR code under the invoice: on or off, and what it holds: the SEPA transfer (the default) or an own payment link with the invoice filled in.
 function qrCard(ctx) {
-  const current = () => ({ payment_days: 14, invoice_language: 'nl', ...(ctx.prefs.business || {}) });
+  const current = () => ({ payment_days: 14, invoice_language: 'nl', invoice_paper: 'a4', ...(ctx.prefs.business || {}) });
   const link = h('input', { type: 'url', maxlength: 500, inputmode: 'url', autocomplete: 'off', spellcheck: false, placeholder: t('company.qr_link_ph'),
     value: current().invoice_qr_link || '', disabled: current().invoice_qr === false,
     onchange: async () => {
@@ -1072,6 +1085,10 @@ export function settingsView(ctx, requested) {
     algemeen: () => [
       h('div', { class: 'glass card stack' }, h('h2', {}, t('settings.tab_general')),
         switchRow(t('appearance.blur'), t('appearance.blur_hint'), !!ctx.prefs.blur_costs, (on) => setPrefs({ blur_costs: on })),
+        admin ? field(t('business.currency'), h('select', { onchange: (e) => setPrefs({ currency: e.target.value }) },
+          CURRENCIES.map((c) => h('option', { value: c, selected: (ctx.prefs.currency || 'EUR') === c }, currencyName(c)))), t('business.currency_hint')) : null,
+        admin ? field(t('business.rounding'), h('select', { onchange: (e) => setPrefs({ price_rounding: e.target.value }) },
+          ROUNDINGS.map(([v, l]) => h('option', { value: v, selected: (ctx.prefs.price_rounding || 'none') === v }, t(l))))) : null,
         admin ? switchRow(t('general.business'), t('general.business_hint'), businessOn(), async (on) => { await setPrefs({ business_mode: on }); drawSubnav(); }) : null),
       installCard()],
     weergave: () => {
@@ -1094,9 +1111,7 @@ export function settingsView(ctx, requested) {
           field(t('business.vat'), numberInput(ctx.prefs.vat_pct ?? '21', (v) => {
             clearTimeout(vatTimer);
             vatTimer = setTimeout(() => setPrefs({ vat_pct: v.replace(',', '.') }), 600);
-          }, { list: 'vat-presets-settings' }), t('business.vat_hint')),
-          field(t('business.rounding'), h('select', { onchange: (e) => setPrefs({ price_rounding: e.target.value }) },
-            ROUNDINGS.map(([v, l]) => h('option', { value: v, selected: (ctx.prefs.price_rounding || 'none') === v }, t(l)))))),
+          }, { list: 'vat-presets-settings' }), t('business.vat_hint'))),
         h('datalist', { id: 'vat-presets-settings' }, ['0', '9', '21'].map((v) => h('option', { value: v })))),
       companyCard(ctx), qrCard(ctx), invoiceLogoCard(), invoiceTemplateCard()],
     labels: () => [labelTemplatesCard(ctx)],

@@ -209,23 +209,12 @@ function printerCard(entry) {
     (view.ams || []).length ? h('ul', { class: 'stat-chips unit-chips' }, view.ams.map(unitLine)) : null);
 }
 
-/** The running print and the filament of every printer here that names a printer of HaspelSync, asked again every few seconds for as long as the page is on screen. It stays
- * hidden while there is no HaspelSync or no printer that names one, so an installation without it looks as before. */
-export function livePanel() {
-  const panel = h('section', { class: 'live-panel', hidden: true, 'aria-label': t('haspelsync.live_title') });
+/** Asks again every few seconds, for as long as `panel` is on screen: `load` is one round. It starts at once, runs one round at a time (coming back to the tab while one is still on its way
+ * must not start a second chain), waits while the tab is hidden, and stops for good when the panel was on the page and is gone. */
+function keepFresh(panel, load) {
   let timer = null;
   let seen = false;
-  let busy = false;                // one round at a time: coming back to the tab while one is still on its way must not start a second chain
-
-  async function load() {
-    let answer;
-    const base = await liveBase();
-    if (!base) { panel.hidden = true; return; }
-    try { answer = await api('GET', `${base}/live`); } catch { return; }          // a convenience: the page works without it, and the last picture stays
-    if (!answer.enabled || !answer.printers.length) { panel.hidden = true; return; }
-    fill(panel, h('h2', {}, t('haspelsync.live_title')), h('div', { class: 'cards' }, answer.printers.map(printerCard)));
-    panel.hidden = false;
-  }
+  let busy = false;
   const tick = async () => {
     if (busy) return;
     clearTimeout(timer);
@@ -238,5 +227,86 @@ export function livePanel() {
   const onVisible = () => { if (!document.hidden) tick(); };                   // back on this tab: do not wait for the next round
   document.addEventListener('visibilitychange', onVisible);
   tick();
+}
+
+/** The running print and the filament of every printer here that names a printer of HaspelSync, asked again every few seconds for as long as the page is on screen. It stays
+ * hidden while there is no HaspelSync or no printer that names one, so an installation without it looks as before. */
+export function livePanel() {
+  const panel = h('section', { class: 'live-panel', hidden: true, 'aria-label': t('haspelsync.live_title') });
+
+  async function load() {
+    let answer;
+    const base = await liveBase();
+    if (!base) { panel.hidden = true; return; }
+    try { answer = await api('GET', `${base}/live`); } catch { return; }          // a convenience: the page works without it, and the last picture stays
+    if (!answer.enabled || !answer.printers.length) { panel.hidden = true; return; }
+    fill(panel, h('h2', {}, t('haspelsync.live_title')), h('div', { class: 'cards' }, answer.printers.map(printerCard)));
+    panel.hidden = false;
+  }
+  keepFresh(panel, load);
+  return panel;
+}
+
+// --- the stock: which roll sits in which slot --------------------------------------------------------------------------------
+
+/** Which roll of the stock is in which slot, from the answer of `/live` (its printers): `find(roll)` is `{ label, printer, active }` for a roll a slot holds, else null. A slot names its
+ *  roll by `roll_id` (the Bambu cloud) or by `spoolman_id` (HaspelSync: the Spoolman spool, which a roll of the stock names too); a slot that no roll is linked to names nobody. */
+export function slotIndex(printers) {
+  const byRoll = new Map();
+  const bySpool = new Map();
+  for (const p of printers) for (const slot of p.live?.slots || []) {
+    if (!slot.loaded) continue;
+    const entry = { label: slot.label, printer: p.name, active: !!slot.active };
+    if (slot.roll_id) byRoll.set(slot.roll_id, entry);
+    else if (slot.spoolman_id) bySpool.set(slot.spoolman_id, entry);
+  }
+  const find = (roll) => byRoll.get(roll.id) || (roll.spoolman_id != null ? bySpool.get(roll.spoolman_id) : null) || null;
+  find.live = true;                      // there is a live view, whether or not a roll sits in a slot: the stock then offers to filter on it
+  return find;
+}
+
+/** What is in the printers right now, on the stock screen: per printer its slots with what is loaded and what is left of it, the slot that is printing marked. `onChange(find)` is told
+ *  (see `slotIndex`) whenever what sits where changes, so the stock can mark its rolls; `onPick({ roll_id, spoolman_id })` when a slot is clicked. Hidden while there is no live view
+ *  (neither HaspelSync nor the Bambu cloud) or no printer that answers, so an installation without one looks as before; asked after the screen is open and never waited for. */
+export function amsPanel({ onChange, onPick }) {
+  const panel = h('section', { class: 'glass card ams-panel', hidden: true, 'aria-label': t('ams.title') });
+  let last = null;
+
+  const slotCell = (slot) => {
+    if (!slot.loaded) return h('li', { class: 'ams-slot none' }, h('span', { class: 'slot-label' }, slot.label), spoolIcon(null, 34), h('span', { class: 'ams-slot-name muted' }, t('haspelsync.slot_empty')));
+    const what = slot.name || slot.material || '—';
+    const known = slot.remaining_g != null && (slot.linked || slot.estimate);
+    const pct = known && slot.remaining_pct != null ? slot.remaining_pct / 100 : 1;
+    const body = [h('span', { class: 'slot-label' }, slot.label), spoolIcon((slot.colours || [])[0] || null, 34, { state: known ? 'open' : null, fill: pct }),
+      h('span', { class: 'ams-slot-name' }, what), h('span', { class: 'ams-slot-left muted' }, known ? `${fmt(slot.remaining_g, 0)} g` : ' ')];
+    const label = `${slot.label}: ${what}${known ? `, ${fmt(slot.remaining_g, 0)} g` : ''}${slot.active ? `, ${t('haspelsync.slot_active')}` : ''}`;
+    const linked = slot.roll_id || slot.spoolman_id;
+    return h('li', { class: `ams-slot${slot.active ? ' active' : ''}` }, linked && onPick
+      ? h('button', { type: 'button', class: 'ams-slot-button', 'aria-label': label, title: t('ams.pick'), onclick: () => onPick({ roll_id: slot.roll_id || null, spoolman_id: slot.spoolman_id || null }) }, body)
+      : h('div', { class: 'ams-slot-button', role: 'group', 'aria-label': label }, body),
+    slot.active ? h('span', { class: 'ams-now', title: t('haspelsync.slot_active') }) : null);
+  };
+  const printerBlock = (p) => {
+    const job = p.live.job || {};
+    const badge = !p.live.connected ? h('span', { class: 'badge muted' }, t('haspelsync.offline'))
+      : h('span', { class: STATE_BADGE[job.state] || 'badge muted' }, t(STATE_LABEL[job.state] || 'haspelsync.state_unknown'), job.busy && job.progress_pct != null ? ` · ${job.progress_pct}%` : '');
+    return h('div', { class: 'ams-printer' }, h('div', { class: 'ams-printer-head' }, h('strong', {}, p.name), badge),
+      h('ul', { class: 'ams-slots' }, (p.live.slots || []).map(slotCell)));
+  };
+
+  async function load() {
+    const base = await liveBase();
+    if (!base) { panel.hidden = true; return; }
+    let answer;
+    try { answer = await api('GET', `${base}/live`); } catch { return; }          // a convenience: the page works without it, and the last picture stays
+    const printers = (answer.enabled ? answer.printers || [] : []).filter((p) => p.live && (p.live.slots || []).length);
+    if (!printers.length) { panel.hidden = true; if (last !== '') { last = ''; onChange?.(() => null); } return; }
+    fill(panel, h('div', { class: 'ams-head' }, h('h2', {}, t('ams.title')), onPick ? h('span', { class: 'muted hint' }, t('ams.hint')) : null),
+      h('div', { class: 'ams-printers' }, printers.map(printerBlock)));
+    panel.hidden = false;
+    const key = JSON.stringify(printers.map((p) => [p.name, (p.live.slots || []).map((sl) => [sl.label, sl.loaded, sl.active, sl.roll_id, sl.spoolman_id])]));
+    if (key !== last) { last = key; onChange?.(slotIndex(printers)); }
+  }
+  keepFresh(panel, load);
   return panel;
 }

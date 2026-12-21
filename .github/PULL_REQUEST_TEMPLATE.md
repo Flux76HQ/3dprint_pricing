@@ -27,6 +27,7 @@ that"), never as one proxy's directive. Otherwise write "No limit changes in thi
 - [ ] `VERSION` is untouched (the pipeline raises it by 0.1 when the pull request is merged into `beta`; label the pull request `version:major` / `version:patch` if it must not be a minor).
 - [ ] The branch is based on `beta`, this pull request targets `beta`, and it is current with it (`python scripts/update_branch.py`).
 - [ ] No secrets or `.env` files are staged.
+- [ ] A changelog fragment `changelog.d/<name>.json` says what changed for a user, in Dutch and English, or the pull request has the label `no-changelog` (`changelog-check`).
 - [ ] `docs/handleiding.md` is updated when run, deploy or backup behaviour changed.
 - [ ] `README.md` and `README.nl.md` stay in sync (same sections, same order, same screenshots from `docs/assets/`).
 - [ ] Tests added or updated; `cd backend && PYTHONPATH=. python -m pytest -q` passes.

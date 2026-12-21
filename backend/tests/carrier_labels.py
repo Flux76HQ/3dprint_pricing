@@ -49,6 +49,49 @@ def label(*, pages: int = 1, size: tuple = A6_LANDSCAPE, code: str = CODE) -> by
     return buffer.getvalue()
 
 
+A4_PORTRAIT = (595.28, 841.89)
+FRAME = (85.04, 510.24, 425.2, 283.46)               # the 150 x 100 mm label on the A4 page, in points: x, y, width, height (from the bottom left corner)
+
+
+def on_a4(*, code: str = CODE) -> bytes:
+    """The label as the PostNL label printed from Marktplaats comes: not a page of its own but a framed 150 x 100 mm label in the upper part of an A4 page, with
+    the rest of the page empty. Besides what `label` has it holds the price and "Franco" in two boxes at the top, "AVP" and the letter P, and the barcode runs the
+    whole width of the label at the bottom. Made-up people, and every piece of text different, as in `label`."""
+    buffer = BytesIO()
+    canvas = Canvas(buffer, pagesize=A4_PORTRAIT)
+    x, y, width, height = FRAME
+    canvas.setLineWidth(0.283)
+    canvas.rect(x, y, width, height)
+    canvas.rect(x + 280, y + height - 25, 76, 20)
+    canvas.rect(x + 363, y + height - 25, 57, 20)
+    canvas.setFont("Helvetica-Bold", 10)
+    canvas.drawString(x + 292, y + height - 19, "€ 1,23")
+    canvas.setFont("Helvetica", 10)
+    canvas.drawString(x + 372, y + height - 19, "Franco")
+    canvas.drawString(x + 345, y + height - 55, "TESTPOST")
+    canvas.drawString(x + 385, y + height - 70, "AVP")
+    canvas.setFont("Helvetica", 7)
+    top = y + height - 14
+    for line in SENDER[1:]:
+        canvas.drawString(x + 14, top, line)
+        top -= 9
+    canvas.rect(x + 207, y + 90, 209, 122)
+    canvas.setFont("Helvetica", 11.5)
+    canvas.drawString(x + 212, y + 195, RECIPIENT[0])
+    canvas.drawString(x + 212, y + 180, RECIPIENT[1])
+    canvas.setFont("Helvetica-Bold", 13)
+    canvas.drawString(x + 212, y + 164, RECIPIENT[2])
+    canvas.setFont("Helvetica", 8)
+    canvas.drawString(x + 340, y + 78, "1 Collo")
+    canvas.drawString(x + 400, y + 78, "Q")
+    code128.Code128(code, barHeight=48, barWidth=1.1, quiet=False).drawOn(canvas, x + 14, y + 20)
+    canvas.setFont("Helvetica", 12)
+    canvas.drawCentredString(x + width / 2, y + 6, code)
+    canvas.showPage()
+    canvas.save()
+    return buffer.getvalue()
+
+
 # What a hostile or merely careless PDF can carry besides its page: a script that runs on opening, a link, an outline, a title.
 SCRIPT = "app.alert('dit hoort niet op een label');"
 TITLE = "Geheime titel van de afzender"

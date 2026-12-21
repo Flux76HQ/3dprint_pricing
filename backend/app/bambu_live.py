@@ -9,7 +9,8 @@ is dropped. The app **only reads**: the one message it ever sends is `pushall`, 
 subscribes (a printer otherwise sends only what changed). It never sends a command to a printer.
 
 **Only while someone looks.** Each worker of the web server keeps one connection (`Listener`), opened by the first `GET /live` and closed `IDLE_SECONDS` after
-the last one, so nothing runs while nobody has the Printers page open. The reports are merged in memory (a printer sends partial reports: `merge`), under a
+the last one, so nothing runs while nobody has the Printers page open (except for a person who switched on the notification for a finished print: `printdone.py`
+asks every 20 seconds through `watch_views`, which keeps the connection open for as long as anybody wants it, and it still only reads). The reports are merged in memory (a printer sends partial reports: `merge`), under a
 lock, because Gunicorn runs threads. Nothing of it is written to the database.
 
 **Which roll is in a slot.** A slot is the roll whose RFID chip it reports (`bambu_tag`, the SHA-256 the sync keeps, `bambu_cloud.trace`), else the roll the
@@ -470,6 +471,21 @@ def _entry(row, snap: dict, rolls: list) -> dict:
         view = build_view(snap["report"], snap["heard"], row["haspelsync_serial"], rolls, online=snap["connected"] and not snap["gone"])
         return {**entry, "live": view, "error": None, "message": None}
     return {**entry, "live": None, "error": problem.key, "message": problem.words()}
+
+
+def watch_views(serials) -> dict:
+    """The view of each of these printers by serial number, for the print-finished notification (`printdone.py`): it keeps the connection open like the Printers
+    page does (asking is what keeps it from closing), and a printer that has not reported yet is `None`. No roll is looked up: only the job is read."""
+    found = bambu_cloud.settings()
+    if not found["readable"]:
+        return {}
+    conn_ = listener(found["region"], user_name(found["token"]), found["token"])
+    conn_.want(serials)
+    out = {}
+    for serial in serials:
+        snap = conn_.snapshot(serial)
+        out[serial] = None if snap["error"] or snap["report"] is None else build_view(snap["report"], snap["heard"], serial, [], online=snap["connected"] and not snap["gone"])
+    return out
 
 
 @bp.get("/live")

@@ -118,5 +118,5 @@ def test_the_list_of_orders_reads_only_what_a_row_shows(owner, monkeypatch):
                 "invoice_number", "invoice_date", "updated_at"):
         assert row[key] == whole[key], key
     assert set(row) == {"id", "number", "status", "order_date", "delivery_date", "customer_id", "customer_name", "customer_number", "subject", "city",
-                        "invoice_number", "invoice_date", "updated_at", "line_count", "total", "filament_short"}
+                        "invoice_number", "invoice_date", "updated_at", "line_count", "total", "filament_short", "has_carrier_label"}
     assert row["filament_short"] == []                                                              # lines without a calculation take no filament

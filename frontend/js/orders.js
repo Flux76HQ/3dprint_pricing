@@ -3,18 +3,21 @@ import { coverFileUrl, coverUrl } from './ai-images.js';
 import { formatDate, t } from './i18n.js';
 import { customerFields, customerLines, customerPicker, emptyCustomer, originFields } from './customers.js';
 import { colourOf, spoolIcon } from './filament-ui.js';
+import { bulkLabelDialog, readLabelChoice, rememberLabelChoice, slotsOfTemplate } from './labels.js';
 import { listView } from './listview.js';
 import { openLightbox } from './lightbox.js';
 import { setDirty } from './updates.js';
-import { ROUNDINGS, backLink, confirmDialog, dropZone, enhanceDialog, eur, field, fill, fmt, h, headAction, icon, numberInput, parseNum, saveBlob, spoolName, toast } from './ui.js';
+import { ROUNDINGS, backLink, confirmDialog, dropZone, enhanceDialog, money, field, fill, fmt, h, headAction, icon, numberInput, parseNum, saveBlob, spoolName, toast } from './ui.js';
 
 // The stages of an order, in order. The words come from the language files.
-export const STATUSES = ['nieuw', 'in_behandeling', 'verwerkt', 'verstuurd', 'afgehandeld', 'geannuleerd'];
-const STATUS_KEYS = { nieuw: 'orders.status_nieuw', in_behandeling: 'orders.status_in_behandeling', verwerkt: 'orders.status_verwerkt', verstuurd: 'orders.status_verstuurd', afgehandeld: 'orders.status_afgehandeld', geannuleerd: 'orders.status_geannuleerd' };
+export const STATUSES = ['nieuw', 'wacht_op_betaling', 'in_behandeling', 'verwerkt', 'verstuurd', 'afgehandeld', 'geannuleerd'];
+const STATUS_KEYS = { nieuw: 'orders.status_nieuw', wacht_op_betaling: 'orders.status_wacht_op_betaling', in_behandeling: 'orders.status_in_behandeling', verwerkt: 'orders.status_verwerkt', verstuurd: 'orders.status_verstuurd', afgehandeld: 'orders.status_afgehandeld', geannuleerd: 'orders.status_geannuleerd' };
 const statusLabel = (s) => t(STATUS_KEYS[s]);
 // A date without a time is a day on the calendar, not a moment in UTC: noon keeps it on that day in every time zone.
 const dateFmt = (v) => (v ? formatDate(`${v}T12:00:00`, { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 const today = () => new Date().toLocaleDateString('sv-SE');          // YYYY-MM-DD in the local time zone
+// The stages of an order that is not sent yet: the orders the label dialog lists to begin with (the same list as `reservations.OPEN` on the server).
+const OPEN_STATUSES = ['nieuw', 'wacht_op_betaling', 'in_behandeling', 'verwerkt'];
 
 const stat = (label, value) => h('div', {}, h('dt', {}, label), h('dd', {}, value));
 // The cover picture of a calculation as a small thumbnail; the address holds the picture's id, which never changes, so the browser keeps it.
@@ -36,10 +39,11 @@ function filamentFlag(o) {
 
 // --- list -----------------------------------------------------------------------
 
-/** The overview of orders. `customer` (an id) narrows it to the orders of that customer, as the link on a customer does. */
-export function orderListView({ customer = '' } = {}) {
+/** The overview of orders. `customer` (an id) narrows it to the orders of that customer, as the link on a customer does; `ctx.prefs` holds the label templates. */
+export function orderListView({ customer = '', ctx = { prefs: {} } } = {}) {
   const href = (o) => `#/bestellingen/${o.id}`;
   let customers = new Map();                                       // customer id -> how the filter names it, from the rows (the newest order's name comes first)
+  let loaded = [];                                                 // every order, as the list shows it: the labels of the open ones are made from what is on screen
   // One select on the row sets the stage at once, without opening the order.
   function statusSelect(order) {
     return h('select', { class: 'status', 'data-status': order.status, 'aria-label': t('orders.status_of', { name: order.customer_name }),
@@ -79,7 +83,7 @@ export function orderListView({ customer = '' } = {}) {
       { label: t('orders.lines'), cls: 'num', wide: true, cell: (o) => String(o.line_count) },
       { label: t('orders.delivery'), sort: 'delivery', cls: 'nowrap', wide: true, cell: (o) => (o.delivery_date ? dateFmt(o.delivery_date) : '—') },
       { label: t('orders.invoice'), wide: true, cell: (o) => o.invoice_number || '—' },
-      { label: t('orders.total'), sort: 'total', cls: 'num strong', cell: (o) => eur(o.total) }],
+      { label: t('orders.total'), sort: 'total', cls: 'num strong', cell: (o) => money(o.total) }],
     tile: (o) => h('article', { class: 'glass card item' },
       h('div', { class: 'item-head' },
         h('div', {}, h('h3', {}, h('a', { href: href(o) }, titleOf(o))),
@@ -88,7 +92,7 @@ export function orderListView({ customer = '' } = {}) {
         statusSelect(o)),
       filamentFlag(o),
       h('dl', { class: 'stats' },
-        stat(t('orders.total'), eur(o.total)), stat(t('orders.lines'), String(o.line_count)),
+        stat(t('orders.total'), money(o.total)), stat(t('orders.lines'), String(o.line_count)),
         o.delivery_date ? stat(t('orders.delivery'), dateFmt(o.delivery_date)) : null,
         o.invoice_number ? stat(t('orders.invoice'), o.invoice_number) : null)),
     empty: `${t('orders.none_yet')} ${t('common.add_first')}`, noMatch: t('orders.no_match'),
@@ -100,6 +104,7 @@ export function orderListView({ customer = '' } = {}) {
       const orders = await api('GET', '/api/orders');
       customers = new Map();
       for (const o of orders) if (!customers.has(o.customer_id)) customers.set(o.customer_id, [o.customer_name, o.customer_number].filter(Boolean).join(' · '));
+      loaded = orders;
       view.setItems(orders);
     } catch (e) { toast(e.message, 'error'); }
   }
@@ -154,7 +159,10 @@ export function orderListView({ customer = '' } = {}) {
   return h('section', { class: 'page' },
     h('header', { class: 'page-head' },
       h('div', {}, h('h1', {}, t('nav.orders'))),
-      h('a', { class: 'btn primary', href: '#/bestellingen/nieuw' }, icon('plus'), h('span', {}, t('orders.new')))),
+      h('div', { class: 'row' },
+        headAction('printer', t('orders.labels_open'), () => bulkLabelDialog({ orders: loaded, statuses: STATUSES.map((s) => [s, statusLabel(s)]), open: OPEN_STATUSES, templates: ctx.prefs.label_templates || [] }),
+          '', { id: 'labels-open', title: t('orders.labels_open_title') }),
+        h('a', { class: 'btn primary', href: '#/bestellingen/nieuw' }, icon('plus'), h('span', {}, t('orders.new'))))),
     h('p', { class: 'muted page-intro' }, t('orders.intro')),
     view.el);
 }
@@ -171,6 +179,7 @@ function fromSaved(order) {
     email: order.email, phone: order.phone, notes: order.notes, invoice_number: order.invoice_number, invoice_date: str(order.invoice_date), has_invoice_pdf: !!order.has_invoice_pdf,
     lines: order.lines.map((l) => ({ project_id: l.project_id, project_number: l.project_number, description: l.description,
       quantity: str(l.quantity), unit_price: str(l.unit_price), vat_pct: str(Number(l.vat_pct)), optional: !!l.optional, packaging: !!l.packaging,
+      stock_kind: l.stock_kind || '', stock_item_id: l.stock_item_id || '',          // the item of a price list this line is: saving the order takes it off the stock
       cover_image_id: l.cover_image_id || null,
       // a line made from a model starts from the model's selling price (`base_price`, with the rounding the model had) and its margin is an extra on top of that
       base_price: l.base_price == null ? null : str(l.base_price), price_rounding: l.price_rounding || null,
@@ -189,6 +198,9 @@ export function orderEditorView(id, navigate, ctx = { prefs: {} }) {
 
 function buildEditor(order, navigate, ctx) {
   const defaultVat = str(ctx.prefs.vat_pct ?? '21');
+  // A packaging, accessory or free line has no calculation to take its VAT from: it takes the VAT of the model that is on the order (a seller without VAT
+  // sells 0 % everywhere), and only an order without a model starts from the default VAT.
+  const vatForNewLine = () => { const model = state.lines.find((l) => l.project_id && !l.optional); return model ? String(model.vat_pct) : defaultVat; };
   const state = order ? fromSaved(order) : {
     id: null, number: null, customer_id: null, status: 'nieuw', price_rounding: 'none', order_date: today(), delivery_date: '', customer_name: '', customer_number: '', subject: '', address: '', postal_code: '', city: '',
     country: '', email: '', phone: '', notes: '', invoice_number: null, invoice_date: '', has_invoice_pdf: false, lines: [],
@@ -207,6 +219,7 @@ function buildEditor(order, navigate, ctx) {
   const filamentCard = h('div', { class: 'glass card stack', hidden: true }, h('h2', {}, t('orders.filament_title')), filamentBox);
   let filamentSeq = 0;
   const lineTotals = [];
+  const priceLabels = [];                                            // per line: says "incl. btw" or not, as the VAT of the line is
   const lineUnits = [];
   const marginHints = [];
 
@@ -217,6 +230,7 @@ function buildEditor(order, navigate, ctx) {
   });
   function linePayload(l) {
     return { project_id: l.project_id, description: l.description, quantity: parseNum(l.quantity), vat_pct: parseNum(l.vat_pct), optional: !!l.optional, packaging: !!l.packaging,
+      ...(l.stock_kind && l.stock_item_id ? { stock_kind: l.stock_kind, stock_item_id: l.stock_item_id } : {}),
       ...(l.cost_price == null ? { unit_price: parseNum(l.unit_price) } : { cost_price: parseNum(l.cost_price), margin_pct: parseNum(l.margin_pct) }),
       ...(l.base_price == null ? {} : { base_price: parseNum(l.base_price), price_rounding: l.price_rounding || 'none' }) };
   }
@@ -278,13 +292,13 @@ function buildEditor(order, navigate, ctx) {
 
   function renderTotals() {
     if (!result) return;
-    const row = (label, value, cls = '') => [h('dt', { class: cls }, label), h('dd', { class: cls }, eur(value))];
+    const row = (label, value, cls = '') => [h('dt', { class: cls }, label), h('dd', { class: cls }, money(value))];
     const vatRows = result.vat.filter((r) => Number(r.vat) > 0);
     totals.replaceChildren(
       ...(vatRows.length ? [...row(t('orders.total_excl'), result.total_excl), ...vatRows.flatMap((r) => row(t('orders.vat_row', { pct: r.pct }), r.vat))] : []),
       ...row(vatRows.length ? t('orders.total_incl') : t('orders.total'), result.total, 'grand'));
-    lineTotals.forEach((el, i) => { if (el && result.line_totals[i] != null) el.textContent = eur(result.line_totals[i]); });
-    lineUnits.forEach((el, i) => { if (el && result.priced_lines[i]) el.textContent = eur(result.priced_lines[i].unit_price); });
+    lineTotals.forEach((el, i) => { if (el && result.line_totals[i] != null) el.textContent = money(result.line_totals[i]); });
+    lineUnits.forEach((el, i) => { if (el && result.priced_lines[i]) el.textContent = money(result.priced_lines[i].unit_price); });
     marginHints.forEach((el, i) => {                                 // rounding can lift the margin above the one typed
       const effective = result.priced_lines[i]?.margin_pct_effective;
       const lifted = el && effective != null && Number(effective) > parseNum(state.lines[i].margin_pct) + 0.004;
@@ -296,7 +310,7 @@ function buildEditor(order, navigate, ctx) {
   const removeBtn = (label, onClick) => h('button', { class: 'btn small danger icon-only', type: 'button', 'aria-label': label, onclick: onClick }, icon('trash'));
 
   function drawLines() {
-    lineTotals.length = lineUnits.length = marginHints.length = 0;
+    lineTotals.length = lineUnits.length = marginHints.length = priceLabels.length = 0;
     if (!state.lines.length) { linesBox.replaceChildren(h('p', { class: 'muted' }, t('orders.no_lines'))); renderTotals(); return; }
     linesBox.replaceChildren(...state.lines.map((l, i) => {
       const input = h('input', { type: 'text', value: l.description, maxlength: 200, oninput: (e) => { l.description = e.target.value; touch(); } });
@@ -312,7 +326,7 @@ function buildEditor(order, navigate, ctx) {
       const unit = h('output', { class: 'cost' }, '—');
       const hint = h('p', { class: 'hint private', role: 'status', hidden: true });
       const fromModel = l.base_price != null;                           // starts from the model's selling price; its margin is an extra on top
-      const modelPrice = fromModel ? h('p', { class: 'hint' }, t('orders.model_price', { price: eur(l.base_price) })) : null;
+      const modelPrice = fromModel ? h('p', { class: 'hint' }, t('orders.model_price', { price: money(l.base_price) })) : null;
       if (calculated) { lineUnits[i] = unit; marginHints[i] = hint; }
       const optional = l.packaging ? h('p', { class: 'hint' }, t('orders.packaging_line'))                       // packaging is never on the invoice, so it is not optional either
         : h('label', { class: 'check' },
@@ -328,20 +342,37 @@ function buildEditor(order, navigate, ctx) {
         ? h('button', { class: 'btn small icon-only sync-line', type: 'button', title: t('orders.sync'), 'aria-label': t('orders.sync_line', { name: l.description || `#${l.project_number}` }),
           onclick: (e) => syncLine(l, e.currentTarget) }, icon('sync'))
         : null;
+      // "incl. btw" is only said where the line has VAT: a seller who charges none sees plain prices
+      const priceText = h('span', {}, '');
+      const unitField = calculated ? null : field('', numberInput(l.unit_price, (v) => { l.unit_price = v; touch(); }));
+      const setPriceLabel = () => {
+        const text = Number(parseNum(l.vat_pct)) > 0 ? t(calculated ? 'orders.unit_price_calc' : 'orders.unit_price') : t('orders.unit_price_plain');
+        if (calculated) priceText.textContent = text; else unitField.querySelector('label').textContent = text;
+      };
+      priceLabels[i] = setPriceLabel;
+      setPriceLabel();
       return h('div', { class: `line order${calculated ? ' calc' : ''}` },
         h('div', { class: 'field' }, h('label', { for: inputId }, t('orders.description'), ' ', badge),
           picture || sync ? h('div', { class: 'input-row' }, picture, input, sync) : input, optional),
         field(t('orders.quantity'), numberInput(l.quantity, (v) => { l.quantity = v; touch(); }, { inputmode: 'numeric' })),
         calculated ? field(t(fromModel ? 'orders.margin_extra' : 'orders.margin'), numberInput(l.margin_pct, (v) => { l.margin_pct = v; touch(); }, { class: 'private', ...(fromModel ? { title: t('orders.margin_extra_title') } : {}) })) : null,
-        calculated ? h('div', { class: 'field cost-field' }, h('span', { class: 'lbl' }, t('orders.unit_price_calc')), unit)
-          : field(t('orders.unit_price'), numberInput(l.unit_price, (v) => { l.unit_price = v; touch(); })),
-        field(t('orders.vat'), numberInput(l.vat_pct, (v) => { l.vat_pct = v; touch(); }, { list: 'order-vat-presets' })),
+        calculated ? h('div', { class: 'field cost-field' }, h('span', { class: 'lbl' }, priceText), unit)
+          : unitField,
+        field(t('orders.vat'), numberInput(l.vat_pct, (v) => { l.vat_pct = v; priceLabels.forEach((fn) => fn()); touch(); }, { list: 'order-vat-presets' })),
         h('div', { class: 'field cost-field' }, h('span', { class: 'lbl' }, t('orders.line_total')), total),
         removeBtn(t('orders.remove_line'), () => { state.lines.splice(i, 1); touch(); drawLines(); }),
         calculated ? hint : null,
         modelPrice);
     }));
     renderTotals();
+    updatePackNote();
+  }
+
+  // A model's price on an order is the price without the packaging the model may have in its calculation: the order has its own packaging lines
+  // (a bigger box when someone orders more). So while a model is on the order and no packaging line is, the order says what to do.
+  const packNote = h('p', { class: 'hint' }, t('orders.pack_note'));
+  function updatePackNote() {
+    packNote.hidden = !(state.lines.some((l) => l.base_price != null) && !state.lines.some((l) => l.packaging));
   }
 
   // The lines a calculation adds to an order: the model itself, and the accessories of the calculation (cables, chargers) as lines of their
@@ -350,15 +381,17 @@ function buildEditor(order, navigate, ctx) {
   const UNIT_SHORT = { stuks: t('unit.pieces'), m: 'm', g: 'g' };
   function modelLines(p) {
     const extras = (p.totals.parts || []).filter((x) => x.group === 'oplader' && Number(x.cost) > 0);
-    const modelCost = Math.round((Number(p.totals.cost_price) - Number(p.totals.subtotals.charger || 0)) * 100) / 100;
+    // the model's packaging is no part of its cost price any more (a calculation saved before that, without `packaging_cost`, still has it in); an order has its own packaging lines
+    const modelCost = Math.round((Number(p.totals.cost_price) - Number(p.totals.subtotals.charger || 0) - (p.totals.packaging_cost == null ? Number(p.totals.subtotals.packaging || 0) : 0)) * 100) / 100;
     const model = { project_id: p.id, project_number: p.number, description: p.name, quantity: '1', unit_price: '', optional: false,
-      cost_price: String(extras.length ? modelCost : p.totals.cost_price), margin_pct: '0', vat_pct: str(Number(p.vat_pct)) };      // 0: the extra margin on top of the model's price
+      cost_price: String(modelCost), margin_pct: '0', vat_pct: str(Number(p.vat_pct)) };      // 0: the extra margin on top of the model's price
     return [model, ...extras.map((x) => {
       const qty = Number(x.quantity), price = Number(x.unit_price);
       const whole = x.unit === 'stuks' && Number.isInteger(qty) && qty >= 1 && qty <= 100000 && Math.round(price * 100) / 100 === price;
       return { project_id: p.id, project_number: p.number, optional: true, quantity: whole ? String(qty) : '1', unit_price: '',
         description: whole ? x.label : `${x.label} (${fmt(qty)} ${UNIT_SHORT[x.unit] || x.unit})`,
-        cost_price: String(whole ? price : x.cost), margin_pct: '0', vat_pct: str(Number(p.vat_pct)) };
+        cost_price: String(whole ? price : x.cost), margin_pct: '0', vat_pct: str(Number(p.vat_pct)),
+        ...(whole && x.accessory_id ? { stock_kind: 'accessory', stock_item_id: x.accessory_id } : {}) };      // an accessory counted in pieces comes off the stock of that accessory
     })];
   }
 
@@ -386,14 +419,14 @@ function buildEditor(order, navigate, ctx) {
         if (Number(l.cost_price) === Number(fresh.cost_price) && Number(l.base_price) === Number(fresh.base_price) && (l.price_rounding || 'none') === fresh.price_rounding) { toast(t('orders.sync_current')); return; }
         Object.assign(l, { cost_price: fresh.cost_price, base_price: fresh.base_price, price_rounding: fresh.price_rounding });
         touch(); drawLines();
-        toast(t('orders.sync_done_model', { price: eur(fresh.base_price) }));
+        toast(t('orders.sync_done_model', { price: money(fresh.base_price) }));
         return;
       }
       if (l.cost_price != null && Number(l.cost_price) === Number(fresh.cost_price)) { toast(t('orders.sync_current')); return; }
       l.cost_price = fresh.cost_price;
       if (!String(l.margin_pct ?? '').trim()) l.margin_pct = margin;
       touch(); drawLines();
-      toast(t('orders.sync_done', { cost: eur(fresh.cost_price) }));
+      toast(t('orders.sync_done', { cost: money(fresh.cost_price) }));
     } catch (e) { toast(e.message, 'error'); } finally { button.disabled = false; }
   }
 
@@ -402,9 +435,9 @@ function buildEditor(order, navigate, ctx) {
   // the server leaves it out). Both are at cost price
   // with margin 0. Choosing the same one again adds one more of it.
   const CATALOGUES = {
-    accessory: { path: '/api/accessories', optional: true, per: 'orders.accessory_per', title: 'orders.add_accessory', hint: 'orders.add_accessory_hint',
+    accessory: { path: '/api/accessories', optional: true, stock: 'accessory', per: 'orders.accessory_per', title: 'orders.add_accessory', hint: 'orders.add_accessory_hint',
       search: 'orders.search_accessories', placeholder: 'orders.search_accessories_ph', none: 'orders.no_accessories', noMatch: 'orders.no_accessories_match' },
-    packaging: { path: '/api/packaging', optional: false, packaging: true, per: 'orders.packaging_per', title: 'orders.add_packaging', hint: 'orders.add_packaging_hint',
+    packaging: { path: '/api/packaging', optional: false, packaging: true, stock: 'packaging', per: 'orders.packaging_per', title: 'orders.add_packaging', hint: 'orders.add_packaging_hint',
       search: 'orders.search_packaging', placeholder: 'orders.search_packaging_ph', none: 'orders.no_packaging', noMatch: 'orders.no_packaging_match' },
   };
   async function pickItem(kind) {
@@ -420,14 +453,14 @@ function buildEditor(order, navigate, ctx) {
       const q = search.value.trim().toLowerCase();
       const found = items.filter((a) => !q || a.name.toLowerCase().includes(q));
       results.replaceChildren(...(found.length ? found.map((a) => h('li', {}, h('button', { class: 'btn picker-item', type: 'button', onclick: () => {
-        const existing = state.lines.find((l) => !l.project_id && !!l.optional === c.optional && !!l.packaging === !!c.packaging && l.description === describe(a) && Number(l.cost_price) === Number(a.price));
+        const existing = state.lines.find((l) => !l.project_id && !!l.optional === c.optional && !!l.packaging === !!c.packaging && l.description === describe(a) && Number(l.cost_price) === Number(a.price) && (l.stock_item_id || '') === a.id);
         if (existing) existing.quantity = String(Math.floor(parseNum(existing.quantity)) + 1);
         else state.lines.push({ project_id: null, project_number: null, optional: c.optional, packaging: !!c.packaging, description: describe(a), quantity: '1', unit_price: '', cost_price: str(Number(a.price)),
-          margin_pct: '0', vat_pct: defaultVat });
+          margin_pct: '0', vat_pct: vatForNewLine(), stock_kind: c.stock, stock_item_id: a.id });
         added.set(a.id, (added.get(a.id) || 0) + 1);
         touch(); drawLines(); draw();
       } }, h('span', { class: 'grow' }, a.name), added.has(a.id) ? h('span', { class: 'muted' }, `+${added.get(a.id)}`) : null,
-      h('strong', {}, `${eur(a.price)}${per(a)}`)))) : [h('li', { class: 'muted' }, items.length ? t(c.noMatch) : t(c.none))]));
+      h('strong', {}, `${money(a.price)}${per(a)}`)))) : [h('li', { class: 'muted' }, items.length ? t(c.noMatch) : t(c.none))]));
     };
     search.addEventListener('input', draw);
     const dialog = enhanceDialog(h('dialog', { class: 'glass sheet' },
@@ -468,7 +501,7 @@ function buildEditor(order, navigate, ctx) {
         touch(); drawLines(); draw();
       } }, ctx.aiImages && p.cover_image_id ? cover(p.cover_image_id) : null, h('span', { class: 'badge' }, `#${p.number}`), h('span', { class: 'grow' }, p.name),
       added.has(p.id) ? h('span', { class: 'muted' }, `+${added.get(p.id)}`) : null,
-      h('strong', {}, eur(p.totals.sell_price_incl_vat))))) : [h('li', { class: 'muted' }, projects.length ? t('orders.no_models_match') : t('orders.no_models'))]));
+      h('strong', {}, money(p.totals.sell_price_incl_vat))))) : [h('li', { class: 'muted' }, projects.length ? t('orders.no_models_match') : t('orders.no_models'))]));
     };
     search.addEventListener('input', draw);
     const dialog = enhanceDialog(h('dialog', { class: 'glass sheet' },
@@ -615,16 +648,12 @@ function buildEditor(order, navigate, ctx) {
   // A PDF with one label of this order, on a sheet of the template that is picked. The sheet and its places have the server's names (`/api/labels/options`,
   // asked for only when there is a template); the choice is remembered in this browser, and once a label is made the place moves on to the next one on the
   // sheet, so a half-used sheet can be used up.
-  const labelChoice = (() => {
-    let kept = {};
-    try { kept = JSON.parse(localStorage.getItem('pp-label') || '{}') || {}; } catch { /* private mode: nothing is remembered */ }
-    return { template: String(kept.template || ''), slot: Number(kept.slot) || 1 };
-  })();
+  const labelChoice = readLabelChoice();
   let labelOptions = null;
   let carrier = order ? order.carrier_label || null : null;                       // the carrier's label kept on this order (what the server says of it, never its content)
   const labelTemplates = () => ctx.prefs.label_templates || [];                    // read when it is needed, never copied
-  const rememberLabel = () => { try { localStorage.setItem('pp-label', JSON.stringify(labelChoice)); } catch { /* not kept */ } };
-  const slotsOf = (template) => labelOptions.formats.find((f) => f.id === template.format)?.slots || [{ id: 1, name: '1' }];
+  const rememberLabel = () => rememberLabelChoice(labelChoice);
+  const slotsOf = (template) => slotsOfTemplate(labelOptions, template);
 
   function drawLabel() {
     const list = labelTemplates();
@@ -765,13 +794,14 @@ function buildEditor(order, navigate, ctx) {
           state.price_rounding !== 'none' ? field(t('orders.rounding'), h('select', { onchange: (e) => { state.price_rounding = e.target.value; touch(); } },
             ROUNDINGS.map(([v, k]) => h('option', { value: v, selected: state.price_rounding === v }, t(k)))), `${t('orders.rounding_hint')} ${t('orders.rounding_old')}`) : null,
           linesBox,
+          packNote,
           h('datalist', { id: 'order-vat-presets' }, ['0', '9', '21'].map((v) => h('option', { value: v }))),
           h('div', { class: 'row' },
             h('button', { class: 'btn primary small', type: 'button', id: 'add-model', onclick: pickModel }, icon('plus'), h('span', {}, t('orders.add_model'))),
             h('button', { class: 'btn small', type: 'button', id: 'add-accessory', onclick: () => pickItem('accessory') }, icon('plus'), h('span', {}, t('orders.add_accessory'))),
             h('button', { class: 'btn small', type: 'button', id: 'add-packaging', onclick: () => pickItem('packaging') }, icon('plus'), h('span', {}, t('orders.add_packaging'))),
             h('button', { class: 'btn small', type: 'button', onclick: () => {
-              state.lines.push({ project_id: null, project_number: null, optional: false, description: '', quantity: '1', unit_price: '', cost_price: null, margin_pct: '', vat_pct: defaultVat });
+              state.lines.push({ project_id: null, project_number: null, optional: false, description: '', quantity: '1', unit_price: '', cost_price: null, margin_pct: '', vat_pct: vatForNewLine() });
               touch(); drawLines();
             } }, icon('plus'), h('span', {}, t('orders.add_free_line'))))),
         filamentCard,

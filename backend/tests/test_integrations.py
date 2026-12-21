@@ -224,6 +224,10 @@ def test_lists_are_paged_oldest_change_first_and_can_start_from_a_moment(owner, 
     assert [o["id"] for o in reader.get("/api/v1/orders?invoiced=true", headers=bearer(key)).get_json()["data"]] == [made[1]["id"]]
     assert len(reader.get("/api/v1/orders?invoiced=false", headers=bearer(key)).get_json()["data"]) == 2
     assert len(reader.get("/api/v1/orders?status=nieuw", headers=bearer(key)).get_json()["data"]) == 3
+    assert owner.patch(f"/api/orders/{made[0]['id']}/status", json={"status": "wacht_op_betaling"}, headers=H).status_code == 200
+    waiting = reader.get("/api/v1/orders?status=wacht_op_betaling", headers=bearer(key))
+    assert waiting.status_code == 200
+    assert [(o["id"], o["status"]) for o in waiting.get_json()["data"]] == [(made[0]["id"], "wacht_op_betaling")]
     for bad, code in (("limit=0", "v1.err_limit"), ("limit=500", "v1.err_limit"), ("limit=x", "v1.err_limit"), ("cursor=nope", "v1.err_cursor"),
                       ("updated_since=gisteren", "v1.err_moment"), ("invoiced=ja", "v1.err_invoiced"), ("status=weg", "err.order_status")):
         res = reader.get(f"/api/v1/orders?{bad}", headers=bearer(key))
@@ -543,10 +547,10 @@ def test_every_reason_a_delivery_can_fail_with_has_words_on_the_screen():
 
 
 def test_another_application_sees_the_lines_of_the_invoice_and_the_totals_of_the_order(owner, app):
-    """Packaging material is in the totals but not on the invoice, so it is not in the lines either: the lines are what the invoice lists."""
+    """Packaging material is in the totals but not listed on the invoice, so it is not a line either: it is in the price of the lines the invoice lists."""
     key = new_key(owner)["key"]
     order = invoiced_order(owner, lines=[line("Doos", 1, "1.21", "21", packaging=True), line("Vaas", 2, "12.10", "21")])
     got = app.test_client().get(f"/api/v1/orders/{order['id']}", headers=bearer(key)).get_json()
-    assert [(l["description"], l["total"], l["position"]) for l in got["lines"]] == [("Vaas", "24.20", 0)]
+    assert [(l["description"], l["total"], l["position"]) for l in got["lines"]] == [("Vaas", "25.41", 0)]                                  # the box is in the vase's price: the lines add up to the total
     assert got["totals"]["incl"] == "25.41" and "Doos" not in json.dumps(got)
 

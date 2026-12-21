@@ -1,5 +1,5 @@
 import { BUILD } from './build.js';
-import { getLocale, t } from './i18n.js';
+import { getCurrency, getLocale, t } from './i18n.js';
 import { BRANDS } from './brands.js';
 import { MDI } from './mdi.js';
 
@@ -62,6 +62,7 @@ const ICONS = {
   'sort-up': '<path d="M12 19V5M6 11l6-6 6 6"/>',
   'sort-down': '<path d="M12 5v14M6 13l6 6 6-6"/>',
   'view-tiles': '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
+  'view-shelf': '<path d="M4 9h16M4 17h16M7 9V6.5M12 9V6M17 9V6.5M7 17v-2.5M12 17V14M17 17v-2.5"/>',
   'view-list': '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/>',
   archive: '<rect x="3.5" y="4.5" width="17" height="4" rx="1"/><path d="M5.5 8.5v10a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-10M10 12.5h4"/>',
@@ -162,6 +163,8 @@ export function connectionBadge() {
   return { el, set };
 }
 
+export const money = (value) => new Intl.NumberFormat(getLocale(), { style: 'currency', currency: getCurrency() }).format(Number(value) || 0);
+// Always euros: what a provider that bills in euros charged (the image model's cost), whatever the business's currency is.
 export const eur = (value) => new Intl.NumberFormat(getLocale(), { style: 'currency', currency: 'EUR' }).format(Number(value) || 0);
 
 export function fmt(value, digits = 2) {

@@ -1,0 +1,11 @@
+{
+  "version": "2.44.0",
+  "date": "2026-12-20",
+  "entries": [
+    {
+      "type": "new",
+      "nl": "Na een update laat de app één keer zien wat er nieuw is en welke fouten zijn opgelost. Je leest het later terug via Instellingen → Beheer → Over, bij de updatecontrole.",
+      "en": "After an update the app shows once what is new and which bugs were fixed. You can read it again under Settings → Administration → About, with the update check."
+    }
+  ]
+}
