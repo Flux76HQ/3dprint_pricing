@@ -2,6 +2,7 @@ import { api, upload } from './api.js';
 import { getLanguage, t } from './i18n.js';
 import { amsLabel, colourOf, rollCounts, spoolIcon, stockShelfRow, stockTile } from './filament-ui.js';
 import { groupField, groupsView, moveRolls } from './groups.js';
+import { spoolLabelDialog } from './spool-labels.js';
 import { openBulkScan } from './bulk-scan.js';
 import { listView, rowActions } from './listview.js';
 import { goTo } from './pwa.js';
@@ -1006,7 +1007,8 @@ export function resourceView(key, sub) {
       text: config.search, extra: key === 'filament' ? scanButton(scanned(bring, (code) => view.setQuery(code))) : null, submit: key === 'filament' ? labelSearch(bring) : null },
     pin: key === 'filament' ? { match: (item, ref) => item.id === ref.rollId } : null,
     // Rolls can be chosen and moved to a group in one go (`group.move`), Spoolman's too.
-    select: key === 'filament' ? { id: (item) => item.id, label: nameOf, actions: [{ icon: 'folder', label: t('group.move'), primary: true, run: (rows) => moveRolls(rows, load) }] } : null,
+    select: key === 'filament' ? { id: (item) => item.id, label: nameOf, actions: [{ icon: 'folder', label: t('group.move'), primary: true, run: (rows) => moveRolls(rows, load) },
+      { icon: 'printer', label: t('spool_label.action'), run: (rows) => spoolLabelDialog(rows) }] } : null,
     filters: config.filters, sorts: config.sorts, tie: nameOf, group: config.group,
     rowClass: (item) => (item.archived ? 'archived' : ''),
     columns: [...config.columns, { label: t('list.actions'), cls: 'actions', cell: actionsOf }],

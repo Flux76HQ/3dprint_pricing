@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 
 from flask import Blueprint, g, jsonify, request
 
-from . import colour_codes, filament_groups, invoice_docs, invoice_numbers, labels, lowstock, preferences, push, reservations, stock, stock_items
+from . import colour_codes, filament_groups, invoice_docs, invoice_numbers, label_designs, labels, lowstock, preferences, push, reservations, stock, stock_items
 from .calc import PART_UNITS, ROUNDINGS, calculate
 from .db import id_list, next_number
 from .http import ApiError, config, json_body, login_required, pool, require_admin
@@ -710,6 +710,8 @@ def validated_preferences(body: dict) -> dict:
         prefs["business"] = _validated_business(body["business"])
     if "label_templates" in body:
         prefs["label_templates"] = labels.validated_templates(body["label_templates"])      # the choices an order picks its label from
+    if "spool_label_designs" in body:
+        prefs["spool_label_designs"] = label_designs.validated_designs(body["spool_label_designs"])      # imported from Spoolman (spool_labels.py); a backup holds them
     if "business_mode" in body:
         prefs["business_mode"] = boolean("f.business_mode")(body["business_mode"])      # shows the Business part of the settings
     return prefs

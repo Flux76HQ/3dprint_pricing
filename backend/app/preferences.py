@@ -10,7 +10,7 @@ import json
 # What amounts are shown in (not converted: a stored 12.50 stays 12.50). All have two decimals, which is what rounding to cents assumes.
 CURRENCIES = ("EUR", "USD", "GBP", "CAD", "AUD", "CHF", "SEK", "NOK", "DKK", "PLN", "CZK")
 DEFAULT_CURRENCY = "EUR"
-SHARED = ("business", "currency", "vat_pct", "price_rounding", "low_stock", "label_templates")
+SHARED = ("business", "currency", "vat_pct", "price_rounding", "low_stock", "label_templates", "spool_label_designs")
 
 
 def split(prefs: dict) -> tuple[dict, dict]:
