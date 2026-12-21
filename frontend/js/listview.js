@@ -168,6 +168,7 @@ export function listView(config) {
     const count = (value) => items.filter((row) => searched(row) && passes(row) && (!value || chipIs(row, value))).length;
     const options = typeof config.chips.options === 'function' ? config.chips.options() : config.chips.options;       // a function: the choices may depend on what is known by now
     if (memory.chip && !options.some(([value]) => value === memory.chip)) memory.chip = '';
+    chips.hidden = !options.length;                                                  // nothing to choose from (no live view of the printers yet): a lone "All" says nothing
     fill(chips, [['', config.chips.all], ...options].map(([value, label]) => h('button', { type: 'button', class: 'seg', 'aria-pressed': String(memory.chip === value),
       onclick: () => { memory.chip = value; draw(); } }, label, h('span', { class: 'chip-count' }, String(count(value))))));
   }

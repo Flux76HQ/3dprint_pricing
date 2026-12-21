@@ -225,10 +225,37 @@ def server(app, monkeypatch):
     return fake
 
 
+def media_answer(width=None, height=None, name=None):
+    """What a CUPS queue answers to the question which label it has selected: the size of `media-col-default` in 1/100 mm, and/or the name of `media-default`."""
+    def attribute(tag, label, value):
+        value = value if isinstance(value, bytes) else value.encode()
+        return struct.pack(">BH", tag, len(label)) + label.encode() + struct.pack(">H", len(value)) + value
+    body = b"\x01\x01\x00\x00" + struct.pack(">i", 1) + b"\x04"
+    if width:
+        body += (attribute(ipp.BEG_COLLECTION, "media-col-default", b"") + attribute(ipp.MEMBER_NAME, "", "media-size") + attribute(ipp.BEG_COLLECTION, "", b"")
+                 + attribute(ipp.MEMBER_NAME, "", "x-dimension") + attribute(ipp.INTEGER, "", struct.pack(">i", round(width * 100)))
+                 + attribute(ipp.MEMBER_NAME, "", "y-dimension") + attribute(ipp.INTEGER, "", struct.pack(">i", round(height * 100)))
+                 + attribute(ipp.END_COLLECTION, "", b"") + attribute(ipp.END_COLLECTION, "", b""))
+    if name:
+        body += attribute(ipp.KEYWORD, "media-default", name)
+    return Answer(body=body + b"\x03")
+
+
+class Jobs(list):
+    """The print jobs a queue was sent; `selected` is what the queue answers when asked which label it has selected (the one the labels are made for, by default)."""
+    selected = staticmethod(lambda: media_answer(25, 54))
+
+
 @pytest.fixture
 def jobs(monkeypatch):
-    sent = []
-    monkeypatch.setattr(ipp.requests, "post", lambda url, data, **k: sent.append((url, data)) or Answer())
+    sent = Jobs()
+
+    def post(url, data, **k):
+        if data[2:4] == struct.pack(">H", ipp.GET_PRINTER_ATTRIBUTES):
+            return sent.selected()
+        sent.append((url, data))
+        return Answer()
+    monkeypatch.setattr(ipp.requests, "post", post)
     return sent
 
 
@@ -295,6 +322,39 @@ def test_printing_sends_one_ipp_job_to_the_printer(owner, server, jobs):
     res = owner.post("/api/spool-labels/print", json={"design": "d-spool", "spools": [1, 2]}, headers=H)
     assert res.status_code == 200 and res.get_json() == {"count": 2}
     assert len(jobs) == 1 and jobs[0][0] == PRINTER and b"%PDF" in jobs[0][1] and b"ipp://printer.test:8631/printers/DYMO" in jobs[0][1]
+
+
+def test_nothing_is_printed_while_another_label_is_selected_in_the_print_server(owner, server, jobs):
+    imported(owner)
+    jobs.selected = lambda: media_answer(57, 32)
+    res = owner.post("/api/spool-labels/print", json={"design": "d-spool", "spools": [1]}, headers={**H, "X-Lang": "en"})
+    assert res.status_code == 409 and jobs == []
+    assert "57 × 32" in res.get_json()["error"] and "25 × 54" in res.get_json()["error"]
+    assert owner.post("/api/spool-labels/make", json={"design": "d-spool", "spools": [1]}, headers=H).status_code == 200          # the PDF is not held back
+
+
+def test_the_selected_label_may_lie_the_other_way_up_and_be_named_instead_of_measured(owner, server, jobs):
+    imported(owner)
+    for selected in (media_answer(54, 25), media_answer(name="om_dymo-25x54_25x54mm"), media_answer(25.4, 54.4)):
+        jobs.selected = lambda selected=selected: selected
+        assert owner.post("/api/spool-labels/print", json={"design": "d-spool", "spools": [1]}, headers=H).status_code == 200
+    assert len(jobs) == 3
+
+
+def test_a_queue_that_does_not_say_which_label_it_has_is_not_stopped(owner, server, jobs):
+    imported(owner)
+    jobs.selected = lambda: media_answer()
+    assert owner.post("/api/spool-labels/print", json={"design": "d-spool", "spools": [1]}, headers=H).status_code == 200 and len(jobs) == 1
+
+
+def test_without_a_page_size_set_the_size_of_the_design_is_the_label_that_must_be_selected(app, owner, server, jobs):
+    imported(owner)
+    app.config["APP_CONFIG"] = dataclasses.replace(app.config["APP_CONFIG"], label_page_mm=())
+    design = next(d for d in owner.get("/api/spool-labels/options").get_json()["designs"] if d["id"] == "d-spool")
+    jobs.selected = lambda: media_answer(design["w"] + 10, design["h"])
+    assert owner.post("/api/spool-labels/print", json={"design": "d-spool", "spools": [1]}, headers=H).status_code == 409 and jobs == []
+    jobs.selected = lambda: media_answer(design["w"], design["h"])
+    assert owner.post("/api/spool-labels/print", json={"design": "d-spool", "spools": [1]}, headers=H).status_code == 200
 
 
 def test_a_printer_that_refuses_is_a_502_and_no_printer_is_a_400(app, owner, server, monkeypatch):

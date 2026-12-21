@@ -534,6 +534,7 @@
  "spool_label.err_no_printer": "No label printer is set up. Enter its address under Settings → Integrations, or download the PDF.",
  "spool_label.err_no_spoolman": "No Spoolman is set up. Enter its address under Settings → Integrations.",
  "spool_label.err_printer": "The label printer did not take the job ({why}). Check the address and that the printer is on.",
+ "spool_label.err_wrong_label": "Nothing was printed: the print server has a {selected} mm label selected, but these labels are made for {wanted} mm. Select the right label in the print server and try again, or download the PDF.",
  "spool_label.err_printer_locked": "The label printer address is set in .env (LABEL_PRINTER_URL) and is changed there.",
  "spool_label.err_spool_gone": "Spool {id} is no longer in Spoolman.",
  "spool_label.err_spool_reply": "Spoolman returned a spool this app cannot read.",
