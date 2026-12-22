@@ -202,6 +202,25 @@ function route() {
   if (inSettings && !collapsed) { const list = sidebar.querySelector('.sidebar-nav'); list.scrollTop = settingsParts.parentElement.offsetTop - list.offsetTop; }
 }
 
+// --- the keyboard of a phone ---------------------------------------------------
+
+// The tab bar is fixed to the foot of the screen. With the keyboard up, a phone moves the visible part of the page (and a bar fixed to it) in ways that leave the bar hanging above
+// the keyboard or jumping about, and the bar is not wanted while typing anyway: it is put away while a field has the focus and the keyboard is up, and comes back with it.
+const TYPES = new Set(['text', 'search', 'email', 'password', 'url', 'tel', 'number', 'textarea', 'select-one']);
+function watchKeyboard() {
+  const root = document.documentElement;
+  const typing = () => { const el = document.activeElement; return !!el && (el.isContentEditable || (['INPUT', 'TEXTAREA'].includes(el.tagName) && TYPES.has(el.type))); };
+  const update = () => {
+    const vv = window.visualViewport;
+    const shrunk = vv ? window.innerHeight - vv.height > 120 : false;               // the keyboard takes at least 120 px of the screen
+    root.classList.toggle('keyboard-open', typing() && (shrunk || !vv));
+  };
+  document.addEventListener('focusin', update);
+  document.addEventListener('focusout', () => setTimeout(update, 50));              // the next field has the focus by then, or none has
+  window.visualViewport?.addEventListener('resize', update);
+}
+watchKeyboard();
+
 // --- boot ----------------------------------------------------------------------
 
 async function start() {
