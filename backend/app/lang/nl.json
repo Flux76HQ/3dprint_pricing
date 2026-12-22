@@ -534,6 +534,7 @@
  "spool_label.err_no_printer": "Er is geen labelprinter ingesteld. Vul het adres in onder Instellingen → Koppelingen, of download de PDF.",
  "spool_label.err_no_spoolman": "Er is geen Spoolman ingesteld. Zet het adres bij Instellingen → Koppelingen.",
  "spool_label.err_printer": "De labelprinter nam de opdracht niet aan ({why}). Controleer het adres en of de printer aan staat.",
+ "spool_label.err_wrong_label": "Er is niet geprint: in de printserver is een label van {selected} mm gekozen, maar deze labels zijn voor {wanted} mm. Kies het juiste label in de printserver en probeer opnieuw, of download de pdf.",
  "spool_label.err_printer_locked": "Het adres van de labelprinter staat in .env (LABEL_PRINTER_URL) en wordt daar gewijzigd.",
  "spool_label.err_spool_gone": "Spoel {id} staat niet meer in Spoolman.",
  "spool_label.err_spool_reply": "Spoolman gaf een spoel terug die we niet kunnen lezen.",

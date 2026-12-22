@@ -1,6 +1,6 @@
 import { api, upload } from './api.js';
 import { getLanguage, t } from './i18n.js';
-import { amsLabel, colourOf, rollCounts, spoolIcon, stockShelfRow, stockTile } from './filament-ui.js';
+import { amsLabel, colourOf, rollCounts, rollState, spoolIcon, stockShelfRow, stockTile } from './filament-ui.js';
 import { groupField, groupsView, moveRolls } from './groups.js';
 import { spoolLabelDialog } from './spool-labels.js';
 import { openBulkScan } from './bulk-scan.js';
@@ -1001,6 +1001,14 @@ export function resourceView(key, sub) {
     filamentMemory.pin = null;
     goTo('#/filament/rollen');
   } }) : null;
+  // The rolls that sit in a printer right now (the AMS), so the roll list can be narrowed to them to print their labels in one go: asked after the screen is open, never waited for.
+  let inPrinter = () => null;
+  const rollsPanel = part === 'rollen' ? amsPanel({
+    onChange: (find) => { inPrinter = find; view.refresh(); },
+    onPick: ({ roll_id: rollId, spoolman_id: spoolmanId }) => {
+      const roll = items.find((r) => (rollId ? r.id === rollId : spoolmanId != null && r.spoolman_id === spoolmanId));
+      if (roll) bring(roll); else toast(t('ams.not_in_stock'));
+    } }) : null;
   const view = stock || groupPart ? null : listView({
     id: part === 'rollen' ? 'rolls' : config.id, memory: key === 'filament' ? filamentMemory : undefined,
     search: { label: key === 'filament' ? t('filament.search') : t('list.search'), placeholder: key === 'filament' ? t('filament.search_ph') : t('list.search_ph'),
@@ -1010,6 +1018,10 @@ export function resourceView(key, sub) {
     select: key === 'filament' ? { id: (item) => item.id, label: nameOf, actions: [{ icon: 'folder', label: t('group.move'), primary: true, run: (rows) => moveRolls(rows, load) },
       { icon: 'printer', label: t('spool_label.action'), run: (rows) => spoolLabelDialog(rows) }] } : null,
     filters: config.filters, sorts: config.sorts, tie: nameOf, group: config.group,
+    // Like the stock: sealed (still the whole roll), open (started; a roll in a printer is open too) and in a printer. Together with the group filter this lists, say, the open rolls in one bin.
+    chips: part === 'rollen' ? { label: t('stock.status'), all: t('stock.chip_all'),
+      options: () => [...(inPrinter.live ? [['ams', t('stock.chip_ams')]] : []), ['open', t('stock.chip_open')], ['sealed', t('stock.chip_sealed')]],
+      value: (item) => (inPrinter(item) ? ['ams', 'open'] : [rollState(item)]) } : null,
     rowClass: (item) => (item.archived ? 'archived' : ''),
     columns: [...config.columns, { label: t('list.actions'), cls: 'actions', cell: actionsOf }],
     tile, toggles: [archiveToggle],
@@ -1049,5 +1061,6 @@ export function resourceView(key, sub) {
       spoolmanBar(load), bambuBar({ onState: () => { if (!stock && items.length) show(); }, onSynced: load })) : null,
     key === 'onderdelen' || key === 'accessoires' ? h('nav', { class: 'subnav', 'aria-label': t('parts.tabs') },
       ...[['onderdelen', 'parts.title'], ['accessoires', 'accessories.title']].map(([to, label]) => h('a', { href: `#/onderdelen${to === 'accessoires' ? '/accessoires' : ''}`, 'aria-current': key === to ? 'page' : null }, t(label)))) : null,
+    rollsPanel,
     stock ? stock.el : (groupPart ? groupPart.el : view.el));
 }

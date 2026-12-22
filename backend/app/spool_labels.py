@@ -154,6 +154,25 @@ def make():
     return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": 'attachment; filename="Spool-labels.pdf"', "X-Label-Count": str(len(labels))})
 
 
+def _size(value: float) -> str:
+    return f"{value:g}"
+
+
+def _require_selected_label(url: str, design: dict) -> None:
+    """Nothing is printed on the wrong label: the size the print queue has selected (its default media) must be the size the labels are made for, which is
+    `LABEL_PAGE_MM` or else the design's own. A queue that does not say what it has selected is not stopped (that is no proof of a wrong label); one that
+    says something else is: 409, with both sizes, and the PDF can still be downloaded."""
+    cfg = config()
+    wanted = tuple(cfg.label_page_mm) or (float(design["label"]["w"]), float(design["label"]["h"]))
+    try:
+        selected = ipp.media(url)
+    except ipp.PrinterError as exc:
+        raise ApiError(502, "spool_label.err_printer", why=exc.reason) from None
+    if selected is not None and not ipp.same_size(selected, wanted):
+        raise ApiError(409, "spool_label.err_wrong_label", selected=f"{_size(round(selected[0], 1))} × {_size(round(selected[1], 1))}",
+                       wanted=f"{_size(round(wanted[0], 1))} × {_size(round(wanted[1], 1))}")
+
+
 @bp.post("/print")
 def print_labels():
     """The same labels, sent as one job to the label printer. 400 when there is no printer set up, 502 when it does not take the job."""
@@ -161,6 +180,7 @@ def print_labels():
     if not url:
         raise ApiError(400, "spool_label.err_no_printer")
     design, labels, pdf = _pdf(json_body())
+    _require_selected_label(url, design)
     try:
         ipp.print_pdf(url, pdf, f"Spoolman labels: {design['name']}")
     except ipp.PrinterError as exc:

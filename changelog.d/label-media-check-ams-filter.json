@@ -1,0 +1,14 @@
+{
+ "entries": [
+  {
+   "type": "new",
+   "nl": "Rollen filteren: op Filament → Rollen kun je filteren op dichte rollen, aangebroken rollen en rollen \"In AMS\" (te combineren met de groep, bijvoorbeeld de aangebroken rollen in één bak), en het AMS-paneel staat er ook. Zo print je snel labels voor precies die rollen.",
+   "en": "Filtering rolls: Filament → Rolls can be filtered on sealed rolls, open rolls and rolls \"In AMS\" (combine it with the group, for example the open rolls in one bin), and the AMS panel is there too. So you can quickly print labels for exactly those rolls."
+  },
+  {
+   "type": "fix",
+   "nl": "Labels worden niet meer geprint als in de printserver een ander label is gekozen dan waarvoor ze gemaakt zijn. Je krijgt een melding met beide formaten; de pdf-download blijft werken.",
+   "en": "Labels are no longer printed when the print server has a different label selected than the one they are made for. You get a message with both sizes; the PDF download still works."
+  }
+ ]
+}
