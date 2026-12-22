@@ -1,0 +1,4 @@
+{"entries": [
+  {"type": "new", "nl": "Rollen in de AMS: op Filament → Rollen zie je nu het AMS-paneel en kun je filteren op \"In AMS\", zodat je snel labels print voor de rollen die in de printer zitten.", "en": "Rolls in the AMS: Filament → Rolls now shows the AMS panel and can be filtered on \"In AMS\", so you can quickly print labels for the rolls that are in the printer."},
+  {"type": "fix", "nl": "Labels worden niet meer geprint als in de printserver een ander label is gekozen dan waarvoor ze gemaakt zijn. Je krijgt een melding met beide formaten; de pdf-download blijft werken.", "en": "Labels are no longer printed when the print server has a different label selected than the one they are made for. You get a message with both sizes; the PDF download still works."}
+]}
