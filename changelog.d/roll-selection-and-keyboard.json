@@ -1,0 +1,4 @@
+{"entries": [
+  {"type": "fix", "nl": "Rollen kiezen over meerdere zoekopdrachten heen: wat je aanvinkt blijft gekozen als je daarna zoekt of filtert, en onderin staat hoeveel rollen er geselecteerd zijn. Zo verplaats je ze in één keer naar een groep of print je de labels in één keer.", "en": "Choosing rolls across several searches: what you tick stays chosen when you search or filter afterwards, and the bar at the bottom says how many rolls are selected. So you can move them to a group or print their labels in one go."},
+  {"type": "fix", "nl": "Op een telefoon verdwijnt de navigatiebalk onderin zolang het toetsenbord omhoog staat, in plaats van er rommelig boven te blijven zweven.", "en": "On a phone the navigation bar at the bottom is put away while the keyboard is up, instead of hanging untidily above it."}
+]}

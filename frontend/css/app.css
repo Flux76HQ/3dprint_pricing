@@ -115,6 +115,9 @@ a { color: var(--accent); }
   justify-content: center; font-size: .72rem; color: var(--text-muted); text-decoration: none; border-radius: 16px; padding: 4px 2px; }
 .tabbar a[aria-current="page"] { color: var(--accent); background: var(--accent-subtle); font-weight: 600; }
 .tabbar a { min-width: 0; padding-inline: 0; }
+/* While typing with the keyboard up the bar is put away (`watchKeyboard` in main.js): fixed to the foot of a phone it otherwise hangs above the keyboard, and what sticks above it goes down with it. */
+html.keyboard-open .tabbar { display: none; }
+html.keyboard-open .bulk-bar { bottom: 12px; }
 .tabbar .nav-label { font-size: .68rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; position: relative; }
 .nav-dot { position: absolute; top: 0; right: 0; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); border: 2px solid var(--surface-solid); box-sizing: content-box; }

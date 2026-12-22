@@ -41,7 +41,7 @@ function remembered(id) {
  *   toggles   nodes shown with the filters (show archived)
  *   select    { id: (row) => text, can: (row) => whether it may be chosen, cannot: why not (a tooltip), label: (row) => its name, actions: [{ icon, label, primary,
  *             run: async (rows) => true when it is done }] }: a *Select* switch that gives every row a checkbox (a click on the row does the same) and a bar with
- *             what can be done with the chosen rows at once. Only rows that are shown can be chosen: a row that a search or a filter hides is let go
+ *             what can be done with the chosen rows at once. The choice survives a search or a filter (rows of several searches are ticked one after the other); the bar counts all of it
  *   empty     the text of an overview with nothing in it; `noMatch` the text when the search or the filters leave nothing
  */
 export function listView(config) {
@@ -226,7 +226,7 @@ export function listView(config) {
   // --- choosing rows ---------------------------------------------------------------
   const bulk = select ? h('div', { class: 'bulk-bar', role: 'region', 'aria-label': t('list.selection'), hidden: true }) : null;
   let shown = [];                                                   // the rows that are listed now
-  const chosenRows = () => shown.filter((row) => chosen.has(idOf(row)));
+  const chosenRows = () => items.filter((row) => chosen.has(idOf(row)));          // everything that is ticked, also what a later search or filter hides
 
   function drawBulk() {
     if (!bulk) return;
@@ -340,7 +340,7 @@ export function listView(config) {
     if (!loaded) return;
     const rows = ordered(items.filter((row) => searched(row) && passes(row) && chipped(row) && pinned(row)));
     shown = rows;
-    for (const id of [...chosen]) if (!rows.some((row) => idOf(row) === id && canChoose(row))) chosen.delete(id);       // what is not listed (any more) is not chosen
+    for (const id of [...chosen]) if (!items.some((row) => idOf(row) === id && canChoose(row))) chosen.delete(id);       // only what is gone (deleted, archived away) is let go: a search or a filter keeps the choice, so rolls of several searches can be ticked one after the other
     drawBulk();
     count.textContent = !items.length ? '' : (rows.length === items.length ? t('list.count', { n: rows.length }) : t('list.count_of', { n: rows.length, total: items.length }));
     const extra = rows.length && config.summary ? config.summary(rows) : null;
