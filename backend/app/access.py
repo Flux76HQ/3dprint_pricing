@@ -19,6 +19,8 @@ ADMIN_ONLY = (
     ("/api/about", True),               # what runs where, the health of the database and the path it lives at
     ("/api/ai-images", True),           # the OpenAI key, its test and its log; making pictures goes through /api/projects/<id>/images
     ("/api/integrations", True),        # API keys and webhooks: what lets another application in, and where this one reports to
+    ("/api/mcp/settings", True),        # the MCP server on or off and its public address
+    ("/api/mcp/clients", True),         # client ids and secrets made by hand, for an assistant that cannot register itself
     ("/api/spoolman", False),           # syncing with Spoolman; the status is for everybody
     ("/api/filament-library/merge-colours", False),   # one colour of entries picked in the library, which also changes the rolls and, with Spoolman, Spoolman
     ("/api/spool-labels/designs", False),     # importing the label designs of Spoolman; printing labels is for everybody

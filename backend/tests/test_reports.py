@@ -56,7 +56,7 @@ def test_a_line_without_a_cost_price_is_counted_not_guessed(owner):
 def test_week_month_and_year_each_see_their_own_orders(owner):
     today = date.today()
     sale(owner, day=today)
-    sale(owner, day=today - timedelta(days=400))                                   # last year only
+    sale(owner, day=date(today.year - 1, 6, 15))                                   # last year only (400 days ago is two years back in early January)
     first_of_month = today.replace(day=1)
     sale(owner, day=first_of_month)
     now = report(owner)["now"]

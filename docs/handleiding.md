@@ -11,7 +11,7 @@ te houden waar die prijzen op gebaseerd zijn. Inloggen gaat met **passkeys** of,
   bewaren de prijzen van het moment van opslaan.
 - **Bestandslocaties** — het blok *Bestandslocaties* staat bovenaan een 3D-model, direct onder het projectkopje, en onthoudt **waar de bestanden van dit model staan, buiten de app**: plak een link naar *iCloud Drive*, *Google Drive*, *OneDrive* of *Dropbox*, of het pad van een map op je **NAS**: `smb://nas/prints/vaas`, een Windows-netwerkpad `\\nas\prints\vaas`, `file://…` of een pad op een gekoppelde schijf (`Z:\prints\vaas`). De soort herkent de app zelf aan wat je plakt (en je kunt hem aanpassen), en je geeft er eventueel een naam bij (*Slicer-projecten*). Een link of een `smb://`-adres heeft een knop *Openen* (het systeem opent `smb://` in je bestandsbeheer); een netwerkpad of schijfpad kan een webpagina niet openen, dus daar is de knop *Kopiëren* voor (plak het in Verkenner of Finder). Hooguit 12 per model. Het blok *Bestandslocaties* en het blok *Links* **klappen in** (de pijl rechts in de kop; of ze open of dicht staan onthoudt de browser, per blok): ingeklapt toont de kop alleen een **icoontje voor elke link of locatie die er is** (een wolk voor iCloud Drive, Google Drive, OneDrive en Dropbox, een NAS-icoon voor een netwerkpad, een map voor de rest; bij links een 3D-doosje voor het model, een winkelwagentje voor een verkoopkanaal en een schakeltje voor de rest), met de naam en het adres als je erop wijst. Wat je typt, staat meteen in die icoontjes. De app **opent of leest nooit** wat er staat: ze wordt alleen onthouden, zit in de back-up en gaat mee als je het model dupliceert. Er komt alleen toe wat veilig is: een webadres, `smb://`, `file://`, een netwerkpad of een schijfpad; iets als `javascript:` wordt geweigerd. De locaties zijn van jou en staan **niet** in wat andere applicaties via `/api/v1` lezen.
 - **Printbestand koppelen** — een berekening houdt twee soorten bestanden uit elkaar. De **bestanden voor de filamentberekening**: koppel bij
-  voorkeur het geslicede bestand (`.gcode.3mf`), want daarin staan de echte grammen per filament en de printtijd van elke plaat. Print je het object in
+  voorkeur het geslicede bestand (`.gcode.3mf`; een los `.gcode`-bestand kan ook), want daarin staan de echte grammen per filament en de printtijd van elke plaat. Print je het object in
   meerdere opdrachten (de voor- en de achterkant apart), voeg dan elk gesliced bestand toe en kies per bestand de plaat of *Alle platen*; *Filament van
   alle bestanden overnemen* telt ze bij elkaar op (hetzelfde filament als één regel, de uren opgeteld) en zet een bestand zonder slicer-gegevens er als
   schatting bij. De **3D-modellen** zijn
@@ -636,6 +636,28 @@ zolang iets het nog gebruikt. De API van de schermen zelf (`/api/orders` en derg
 
 Sleutels, webhook-adressen en het afleverlog zitten **niet in een back-up** (het zijn inloggegevens en ze beschrijven één netwerk) en een herstel laat ze staan; de
 fabrieksinstellingen halen ze weg.
+
+## AI-apps: Claude, ChatGPT en Copilot koppelen (MCP)
+
+De app is zelf een MCP-server. Koppel je Claude, ChatGPT of Copilot, dan kun je daar een ontwerp laten maken en als STL, 3MF of G-code in de app zetten, er een
+3D-model met prijs van maken, marges en de verkoopadvertentie invullen, klanten en bestellingen aanmaken en aanpassen, en vragen wat er op voorraad is, wat de printer
+doet en welk filament er in de AMS zit. Printerstatus en AMS komen uit je live-koppeling (HaspelSync of de Bambu-cloud).
+
+**Koppelen.** Open *Instellingen → AI-apps*. Daar staan het adres (`https://jouw-app/mcp`) en de stappen per AI-app. Je logt in op deze app en kiest *Toestaan*.
+Iedere gebruiker koppelt zijn eigen AI-app; die heeft nooit meer rechten dan jij. Onder *Gekoppelde apps* trek je de toegang weer in.
+
+**Voorwaarden.** Claude, ChatGPT en Copilot Studio werken vanaf het internet en hebben dus een openbaar **https**-adres nodig. Claude Code, VS Code en Copilot CLI op je
+eigen computer werken ook met een adres in je thuisnetwerk. Staat er een reverse proxy voor, geef dan ook `/mcp`, `/mcp-upload/`, `/oauth/` en `/.well-known/` door,
+met de `Authorization`-header. De GitHub Copilot-cloudagent op github.com ondersteunt geen inloggen met OAuth en kan niet koppelen.
+
+**Beheerder.** Zet de server aan of uit (standaard aan), vul zo nodig het openbare adres in, en maak voor een AI-app die zichzelf niet kan aanmelden (Copilot Studio,
+handmatige instelling) een client-id en geheim.
+
+**Wat niet kan.** Verwijderen, facturen maken en gebruikers, back-ups of instellingen wijzigen. Een advertentie wordt in de app klaargezet; plaatsen op Marktplaats doe
+je zelf.
+
+**Bestanden.** Een klein bestand gaat direct mee; voor een groot bestand maakt de AI-app een uploadlink (30 minuten geldig, voor één bestand) die je in de browser opent.
+Een los `.gcode`-bestand wordt bewaard als `.gcode.3mf`. Koppelingen zitten niet in een back-up: na een herstel of fabrieksreset koppel je opnieuw.
 
 ## AI-afbeeldingen (optioneel)
 

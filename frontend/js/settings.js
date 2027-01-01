@@ -10,6 +10,7 @@ const currencyName = (code) => {
   try { return `${new Intl.DisplayNames(getLocale(), { type: 'currency' }).of(code)} (${code})`; } catch { return code; }
 };
 import { langSwitch } from './langswitch.js';
+import { aiAppsCards } from './ai-apps.js';
 import { integrationsCards } from './integrations.js';
 import { confirmIdentity, passwordCard } from './password.js';
 import { currentSubscription, disablePush, enablePush, forgetPush, pushSupport, thisDeviceFingerprint } from './push.js';
@@ -937,13 +938,14 @@ function aboutCards(part) {
 // The parts of the settings, in the order of the sub menu: [route, label key]. "Zakelijk" is only there when it is switched on.
 // A regular user does not see the parts that are for administrators (the server refuses them whatever the screen shows).
 const SECTIONS = [['algemeen', 'settings.tab_general'], ['weergave', 'settings.tab_appearance'], ['beveiliging', 'settings.tab_security'],
+  ['ai-apps', 'settings.tab_aiapps'],
   ['zakelijk', 'settings.tab_business'], ['labels', 'settings.tab_labels'], ['filamenten', 'settings.tab_filaments'], ['notificaties', 'settings.tab_notifications'],
   ['gebruikers', 'settings.tab_users'], ['koppelingen', 'settings.tab_integrations'], ['ai', 'settings.tab_ai'], ['backup', 'settings.tab_backup'], ['systeem', 'settings.tab_system'], ['over', 'settings.tab_about']];
 const ADMIN_SECTIONS = ['zakelijk', 'labels', 'gebruikers', 'koppelingen', 'ai', 'backup', 'systeem', 'over'];
 // How the menu is grouped and which icon each part has. A part is only shown when `settingsMenu()` lets it through, a group without parts not at all.
-const GROUPS = [['settings.group_personal', ['algemeen', 'weergave', 'beveiliging', 'notificaties']],
+const GROUPS = [['settings.group_personal', ['algemeen', 'weergave', 'beveiliging', 'notificaties', 'ai-apps']],
   ['settings.group_data', ['zakelijk', 'labels', 'filamenten']], ['settings.group_admin', ['gebruikers', 'koppelingen', 'ai', 'backup', 'systeem', 'over']]];
-const SECTION_ICONS = { algemeen: 'tune', weergave: 'theme-light-dark', beveiliging: 'shield-lock', notificaties: 'bell', zakelijk: 'domain',
+const SECTION_ICONS = { 'ai-apps': 'link-variant', algemeen: 'tune', weergave: 'theme-light-dark', beveiliging: 'shield-lock', notificaties: 'bell', zakelijk: 'domain',
   labels: 'label', filamenten: 'palette-swatch', gebruikers: 'account-group', koppelingen: 'link', ai: 'creation', backup: 'backup-restore', systeem: 'server', over: 'information-outline' };
 
 /** The parts of the settings this person sees, grouped as the menu shows them: [[group label key, [[route, label key, icon], ...]], ...]. There is one
@@ -1117,6 +1119,7 @@ export function settingsView(ctx, requested) {
     labels: () => [labelTemplatesCard(ctx)],
     filamenten: () => filamentLibraryCards({ admin }),
     notificaties: () => notificationsCards(ctx),
+    'ai-apps': () => aiAppsCards({ admin }),
     gebruikers: () => usersCards(),
     koppelingen: () => integrationsCards([sourceCards()]),
     ai: () => [aiSettingsCard(), aiUsageCard(), aiLogCard()],

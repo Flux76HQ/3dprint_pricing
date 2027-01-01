@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 import jwt
 from flask import Blueprint, g, jsonify, make_response, request
 
-from . import passwords, relying_party as rp
+from . import mcp_bridge, passwords, relying_party as rp
 from . import webauthn as wa
 from .http import ApiError, RateLimiter, config, json_body, login_required, pool
 
@@ -60,8 +60,15 @@ def load_session() -> None:
     """Who is calling: the cookie says which user, the database says whether that user still exists, is still in the same
     epoch (a reset signs a person out everywhere) and what role they have now (a demotion takes effect at once)."""
     g.user_id, g.role, g.is_owner = None, None, False
+    actor = request.environ.get(mcp_bridge.ACTOR)            # a tool of the MCP server, made inside this process (mcp_bridge.py)
+    if actor:
+        with pool().read() as conn:
+            row = conn.execute("SELECT role, is_owner FROM users WHERE id = %s", (uuid.UUID(actor),)).fetchone()
+        if row is not None:
+            g.user_id, g.role, g.is_owner = uuid.UUID(actor), row["role"], row["is_owner"]
+        return
     token = request.cookies.get(COOKIE)
-    if not token or not request.path.startswith("/api/"):
+    if not token or not (request.path.startswith("/api/") or request.path == "/oauth/authorize"):
         return
     try:
         claims = jwt.decode(token, config().session_secret, algorithms=["HS256"])

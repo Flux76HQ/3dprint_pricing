@@ -812,7 +812,7 @@ function buildEditor({ spools, stock, printers, tariffs, packaging, parts, acces
       }
     }
     // More than one file: an object printed as several jobs has a sliced file per job, and they are taken together.
-    const input = h('input', { type: 'file', accept: '.stl,.3mf', multiple: true, onchange: async () => {
+    const input = h('input', { type: 'file', accept: '.stl,.3mf,.gcode', multiple: true, onchange: async () => {
       input.disabled = true; status.textContent = t('file.reading');
       let slicedNew = false;
       for (const file of input.files) {
