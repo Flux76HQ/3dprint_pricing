@@ -1,0 +1,16 @@
+{
+  "version": "2.49.0",
+  "date": "2027-01-01",
+  "entries": [
+    {
+      "type": "new",
+      "nl": "Koppel Claude, ChatGPT of Copilot aan de app (Instellingen, AI-apps): ontwerpen uploaden, modellen prijzen, klanten en bestellingen beheren en vragen naar voorraad, printer en AMS.",
+      "en": "Connect Claude, ChatGPT or Copilot to the app (Settings, AI apps): upload designs, price models, manage customers and orders and ask about stock, printer and AMS."
+    },
+    {
+      "type": "new",
+      "nl": "Je kunt ook een los G-code-bestand uploaden; de app leest de printtijd en het filament eruit.",
+      "en": "You can also upload a plain G-code file; the app reads the print time and filament from it."
+    }
+  ]
+}
