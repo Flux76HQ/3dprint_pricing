@@ -249,6 +249,9 @@ async function start() {
     root.replaceChildren(loginView((result) => { flags = result; if (result.recovered) goTo('#/instellingen/beveiliging'); start(); }, { passwordLogin: status.password_login, nameRequired: status.login_name_required, passkeyLogin: status.passkey_login, passkeyProblem: status.passkey_problem, onLanguage: chooseLanguage }));
     return;
   }
+  // An AI app that asks for permission (mcp_http.py) sends the browser here when it does not see the session: once signed in, back to its question.
+  const next = new URLSearchParams(location.search).get('next');
+  if (next && next.startsWith('/oauth/authorize?')) { location.replace(next); return; }
   session = { user: status.user, aiImages: !!status.ai_images };
   appVersion = BUILD;
   if (!updatesStarted) { updatesStarted = true; initUpdates(BUILD); }

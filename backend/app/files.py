@@ -18,7 +18,7 @@ from . import filament_ids, printfile
 from .http import ApiError, config, login_required, pool
 
 bp = Blueprint("files", __name__, url_prefix="/api/print-files")
-ALLOWED = (".stl", ".3mf")
+ALLOWED = (".stl", ".3mf", ".gcode")
 
 
 @bp.before_request
@@ -87,6 +87,15 @@ def upload():
                 out.write(chunk)
         if size == 0:
             raise ApiError(400, "files.empty")
+        if ext == ".gcode":
+            # Kept as what a slicer calls a sliced file: the G-code as plate 1 of a .gcode.3mf. Everything that reads a sliced 3MF (the analysis, a
+            # backup, a later release) then reads it too, and nothing else has to know about a second format.
+            if size > printfile.MAX_GCODE_BYTES:
+                raise ApiError(400, "files.gcode_too_big", mb=printfile.MAX_GCODE_BYTES // (1024 * 1024))
+            filename, ext = f"{filename}.3mf", ".3mf"
+            stored = f"{uuid.uuid4().hex}{ext}"
+            target = _dir() / stored
+            digest, size = printfile.wrap_gcode(tmp)
         try:
             analysis = printfile.analyze(tmp, ext)
         except printfile.PrintFileError as exc:

@@ -114,6 +114,7 @@ ADMIN_ONLY_CALLS = [
     ("POST", "/api/backup/auto/printpricing-auto-2026-11-04-080000Z.zip/stage"),
     ("POST", "/api/backup/auto"), ("DELETE", "/api/backup/auto/printpricing-manual-2026-11-04-080000Z.json"),
     ("POST", "/api/system/reset"),
+    ("PUT", "/api/mcp/settings"), ("GET", "/api/mcp/clients"), ("POST", "/api/mcp/clients"), ("PUT", "/api/mcp/clients/ppc_x"), ("DELETE", "/api/mcp/clients/ppc_x"),
     ("GET", "/api/update"), ("POST", "/api/update/check"),
     ("GET", "/api/about"), ("POST", "/api/about/check"),
     ("GET", "/api/ai-images/settings"), ("PUT", "/api/ai-images/settings"), ("DELETE", "/api/ai-images/key"),

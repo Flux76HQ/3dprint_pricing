@@ -605,6 +605,24 @@ pop-up, the screen under Settings → About and the GitHub release notes, so the
 - Tests: `scripts/test_changelog.py` (validation, the pull request check, collecting, the notes), `backend/tests/test_whatsnew.py`. Never edit `VERSION` or write the
   number of the next release anywhere; the numbers come from the pipeline (section 2).
 
+## 6s. AI apps: the MCP server (Claude, ChatGPT, Copilot)
+
+Follows App-Guidance's `shared/framework/technical-framework/mcp-oauth-server.md` (reference MealieShopper). `backend/app/mcp_oauth.py` (clients, codes, tokens,
+upload links), `mcp_http.py` (the routes, the consent page), `mcp_server.py` (JSON-RPC), `mcp_tools.py` (the tools), `mcp_bridge.py`, `mcp_fetch.py`;
+`frontend/js/ai-apps.js` (Settings -> AI apps); tests `backend/tests/test_mcp.py`. The user-facing description is `docs/handleiding.md`, section *AI-apps*.
+
+- **A tool goes through the app's own route** (`mcp_bridge.call`: a request made inside the process, as the person who gave permission), so validation and roles are
+  those of the screens. Never write to a table from a tool. The identity travels in a WSGI environ key a client cannot set.
+- **The ceiling**: no tool deletes anything, makes an invoice, or touches users, backups, settings or connections. A new writing tool is added to the set in
+  `test_no_tool_deletes_invoices_or_touches_settings` on purpose.
+- **A token is not a session.** `/mcp` takes only a bearer token; the web API takes only the cookie. The endpoints without a cookie (`mcp_http.cookieless`) skip the
+  Origin check and answer CORS `*`; `/oauth/authorize` keeps both the check and no CORS. Only hashes of secrets, codes and tokens are stored; none of it is in a backup.
+- **Turning a print file into a price and a model into order lines happens in the browser too**: `_filament_rows` mirrors `stockFor`/`adoptSliced` (`projects.js`) and
+  `_model_lines` mirrors `modelLines` (`orders.js`). Change them together.
+- **A plain `.gcode` upload is stored as a `.gcode.3mf`** (`printfile.wrap_gcode`), so there is one format for a sliced file.
+- A downloaded file (`url`) is https only and from a public address, checked on the name and on the connection (`mcp_fetch.py`).
+- Known differences from the reference: no switch per tool, and no client ID metadata documents (registration is dynamic, or by hand for confidential clients).
+
 ## 7. Work done in one client leaves the other clients correct
 
 A change to a working convention goes in this file, never in a client's entry file. If a client

@@ -5,7 +5,7 @@ from pathlib import Path
 from flask import Flask, g, jsonify, request, send_from_directory
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import about, access, ai_images, api, api_keys, auth, auto_backup, backup, bambu_catalog, bambu_cloud, bambu_live, customers, filament_groups, filament_library, files, haspelsync, invoice_logo, invites, invoice_template, labels, listings, orders, packaging_images, password_api, printdone, printplan, public_api, push, push_api, relying_party, reports, sources, spool_labels, spoolman, spoolmandb, system, updates, users, webhooks, whatsnew
+from . import about, access, ai_images, api, api_keys, auth, auto_backup, backup, bambu_catalog, bambu_cloud, bambu_live, customers, filament_groups, filament_library, files, haspelsync, invoice_logo, invites, invoice_template, labels, listings, mcp_http, orders, packaging_images, password_api, printdone, printplan, public_api, push, push_api, relying_party, reports, sources, spool_labels, spoolman, spoolmandb, system, updates, users, webhooks, whatsnew
 from .config import Config, build_channel, load_config
 from .db import make_pool
 from .http import KEEP_FOREVER, ApiError, compressed, error_response
@@ -44,7 +44,7 @@ def create_app(config: Config | None = None, pool=None) -> Flask:
         access.check(request.path, request.method)         # the routes only an administrator may call (access.py)
         # State-changing calls must come from our own origin. Together with the
         # SameSite=Strict cookie this is the CSRF defence.
-        if request.method not in ("GET", "HEAD", "OPTIONS"):
+        if request.method not in ("GET", "HEAD", "OPTIONS") and not mcp_http.cookieless(request.path):
             origin = request.headers.get("Origin")
             if origin and not relying_party.origin_allowed(origin):
                 raise ApiError(403, "err.origin")
@@ -103,6 +103,7 @@ def create_app(config: Config | None = None, pool=None) -> Flask:
     app.register_blueprint(api_keys.bp)
     app.register_blueprint(webhooks.bp)
     app.register_blueprint(public_api.bp)
+    app.register_blueprint(mcp_http.bp)
     app.extensions["update_checker"] = updates.Checker(VERSION, enabled=cfg.update_check)
     app.register_error_handler(ApiError, error_response)
 

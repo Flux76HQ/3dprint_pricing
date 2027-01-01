@@ -9,6 +9,7 @@
 Files are untrusted: XML goes through defusedxml, zips are size-capped before reading, and every
 malformed input becomes a PrintFileError with a message the user can act on.
 """
+import hashlib
 import io
 import json
 import math
@@ -614,23 +615,69 @@ def _plates_from_slice_info(zf):
     return plates
 
 
+def _head_and_tail(zf, name: str) -> str:
+    """The comments a slicer writes at the start (Bambu Studio, OrcaSlicer) and at the end (PrusaSlicer) of a G-code."""
+    head, tail = b"", b""
+    read = 0
+    with zf.open(name) as fh:
+        head = fh.read(65536)
+        for chunk in iter(lambda: fh.read(65536), b""):
+            tail = (tail + chunk)[-65536:]
+            read += len(chunk)
+            if read > MAX_GCODE_BYTES:
+                break
+    return (head + b"\n" + tail).decode("utf-8", errors="ignore")
+
+
+def _listed(text: str, key: str) -> list:
+    """The values of a `; key = a;b` comment (`,` between numbers)."""
+    found = re.search(rf"^; ?{key} ?[=:] ?([^\r\n]*)", text, re.M)
+    return [v.strip().strip('"') for v in re.split(r"[;,]", found.group(1))] if found else []
+
+
+def _gcode_filaments(text: str, total) -> list:
+    weights = [_number(v) for v in (_listed(text, r"filament used \[g\]") or _listed(text, r"total filament weight \[g\]"))]
+    types, colours = _listed(text, "filament_type"), _listed(text, "filament_colour")
+    used = [{"type": types[i][:40] if i < len(types) else "", "color": colour_code(colours[i]) if i < len(colours) else "", "grams": round(w, 1), "meters": 0}
+            for i, w in enumerate(weights) if w]
+    if used:
+        return used
+    return [{"type": types[0][:40] if len(types) == 1 else "", "color": colour_code(colours[0]) if len(colours) == 1 else "", "grams": round(total, 1), "meters": 0}] if total else []
+
+
 def _plates_from_gcode_headers(zf):
-    """Fallback: the header comments of Metadata/plate_N.gcode inside a sliced 3MF."""
+    """Fallback: the header comments of Metadata/plate_N.gcode inside a sliced 3MF (also a plain G-code upload, `wrap_gcode`)."""
     plates = []
-    for name in sorted(n for n in zf.namelist() if re.fullmatch(r"Metadata/plate_\d+\.gcode", n)):
-        with zf.open(name) as fh:
-            head = fh.read(65536).decode("utf-8", errors="ignore")
-        weight = re.search(r"total filament weight \[g\]\s*:\s*([\d.]+)", head)
-        time_ = (re.search(r"total estimated time:\s*([^;\n]+)", head)
-                 or re.search(r"estimated printing time[^=\n]*=\s*([^\n;]+)", head))
-        grams = _number(weight.group(1)) if weight else None
+    for name in sorted(n for n in zf.namelist() if re.fullmatch(r"Metadata/plate_\d+\.gcode", n))[:MAX_PLATES]:
+        text = _head_and_tail(zf, name)
+        weight = re.search(r"(?:total filament weight|total filament used) \[g\]\s*[:=]\s*([\d.]+(?:\s*,\s*[\d.]+)*)", text)
+        time_ = (re.search(r"total estimated time:\s*([^;\n]+)", text)
+                 or re.search(r"estimated printing time[^=\n]*=\s*([^\n;]+)", text))
+        grams = sum(filter(None, (_number(v) for v in weight.group(1).split(",")))) if weight else None
+        if not grams:
+            grams = sum(filter(None, (_number(v) for v in _listed(text, r"filament used \[g\]")))) or None
         seconds = _duration_seconds(time_.group(1)) if time_ else None
         if grams or seconds:
             index = int(re.search(r"plate_(\d+)", name).group(1))
             plates.append({"index": index, "hours": round(seconds / 3600, 2) if seconds else None,
-                           "grams": round(grams, 1) if grams else None,
-                           "filaments": [{"type": "", "color": "", "grams": round(grams, 1), "meters": 0}] if grams else []})
+                           "grams": round(grams, 1) if grams else None, "filaments": _gcode_filaments(text, grams)})
     return plates
+
+
+def wrap_gcode(path: Path) -> tuple:
+    """Rewrites a plain G-code file in place as the one plate of a .gcode.3mf; (SHA-256, size) of what is stored."""
+    packed = path.with_name(path.name + ".zip")
+    try:
+        with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.write(path, "Metadata/plate_1.gcode")
+        packed.replace(path)
+    finally:
+        packed.unlink(missing_ok=True)
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest, path.stat().st_size
 
 
 # --- what a plate is called -------------------------------------------------------------
